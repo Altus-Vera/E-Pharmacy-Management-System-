@@ -6,7 +6,7 @@ echo Starting AltusVera Pharmacy System...
 echo.
 
 start "Pharmacy API"          cmd /k "%SCRIPTS%\run-api.bat"
-timeout /t 15 /nobreak >nul
+timeout /t 8 /nobreak >nul
 
 start "Pharmacy ERP"          cmd /k "%SCRIPTS%\run-erp.bat"
 start "Pharmacy POS React"    cmd /k "%SCRIPTS%\run-pos-react.bat"
@@ -22,6 +22,6 @@ echo   ERP          http://localhost:5121
 echo   POS React    http://localhost:5120
 echo   POS Desktop  Electron window opens shortly
 echo.
-echo  First run: cd frontend\pos-desktop ^& npm install
+echo  First run: npm install in backend and each frontend folder (see README.md)
 echo.
 pause
