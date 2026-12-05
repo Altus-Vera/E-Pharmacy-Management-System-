@@ -20,7 +20,7 @@ interface OcrLine {
   confidence: "high" | "medium" | "low"; note: string | null; matched_drug_id: number | null; matches: Match[];
   generic_name?: string | null; brand_substituted?: boolean; equivalents?: Equivalent[];
 }
-interface Equivalent { drug_id: number; brand_name: string; generic_name: string | null; strength: string | null; dosage_form: string | null; quantity: number }
+interface Equivalent { drug_id: number; brand_name: string; manufacturer?: string | null; generic_name: string | null; strength: string | null; dosage_form: string | null; quantity: number }
 interface OcrResponse {
   scan_id: string; images: string[];
   privacy?: { mode: "private" | "photo"; legal_basis: string | null; redactions: Record<string, number> | null; local_confidence: number | null; ledger_ids: number[]; suggest_photo_mode?: boolean; photo_mode_available?: boolean };
@@ -303,7 +303,7 @@ export function RxScanModal({ open, freqs, onClose, onApply, customerId, initial
                       {(r.equivalents ?? []).filter((q) => q.drug_id !== r.drugId).map((q) => (
                         <button key={q.drug_id} type="button" className={styles.thumbBtn} title="Use this brand instead"
                           onClick={() => patch(r.id, { drugId: q.drug_id, matches: r.matches.some((x) => x.drug_id === q.drug_id) ? r.matches : [{ ...q, score: 0 }, ...r.matches] })}>
-                          {q.brand_name} {q.strength ?? ""} · stock {q.quantity}
+                          {q.brand_name} {q.strength ?? ""}{q.manufacturer ? ` (${q.manufacturer})` : ""} · stock {q.quantity}
                         </button>
                       ))}
                     </div>

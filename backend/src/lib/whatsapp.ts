@@ -139,6 +139,7 @@ export async function ingest(m: Incoming): Promise<number | null> {
   }
 
   const inboxId = await db.transaction(async (tx) => {
+    await tx.raw("select pg_advisory_xact_lock(hashtext(?))", [`wa:${m.from}`]);   // one sender at a time, so photos sent together group into one item
     const open = await tx("whatsapp_inbox").where({ from_phone: m.from, status: "New" }).whereNull("deleted_at")
       .where("last_at", ">", new Date(now.getTime() - GROUP_MINUTES * 60_000)).orderBy("id", "desc").first();
     let id: number;
@@ -152,11 +153,9 @@ export async function ingest(m: Incoming): Promise<number | null> {
   });
 
   // acknowledge once per inbox item, with the short privacy notice (Sch. V at collection)
-  const item = await db("whatsapp_inbox").where({ id: inboxId }).first();
-  if (!item.acknowledged_at) {
-    await db("whatsapp_inbox").where({ id: inboxId }).update({ acknowledged_at: now });
-    await sendText(inboxId, m.from, await ackText(), null, m.simulated);
-  }
+  // claimed atomically: when several photos arrive at once, only one of them sends the reply
+  const claimed = await db("whatsapp_inbox").where({ id: inboxId }).whereNull("acknowledged_at").update({ acknowledged_at: now });
+  if (claimed === 1) await sendText(inboxId, m.from, await ackText(), null, m.simulated);
   return inboxId;
 }
 

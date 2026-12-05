@@ -3,6 +3,7 @@ import * as m001 from "./migrations/001_initial.js";
 import * as m002 from "./migrations/002_privacy.js";
 import * as m003 from "./migrations/003_ai_ledger.js";
 import * as m004 from "./migrations/004_whatsapp.js";
+import * as m005 from "./migrations/005_drug_manufacturer.js";
 import type { Knex } from "knex";
 
 /** Migrations are listed in code (no file scanning), so the same list runs from TypeScript and from the built JS. */
@@ -11,6 +12,7 @@ const migrations: Record<string, { up: (k: Knex) => Promise<void>; down: (k: Kne
   "002_privacy": m002,
   "003_ai_ledger": m003,
   "004_whatsapp": m004,
+  "005_drug_manufacturer": m005,
 };
 
 export const migrationSource: Knex.MigrationSource<string> = {

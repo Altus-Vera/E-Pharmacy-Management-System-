@@ -28,7 +28,7 @@ export async function loadDrugs(tx: Tx, rows: Drug[]) {
 drugsRouter.get("/", h(async (req, res) => {
   const q = db("drugs");
   const s = typeof req.query.search === "string" ? req.query.search : null;
-  if (s !== null) q.where((w) => w.whereILike("brand_name", like(s)).orWhereILike("generic_name", like(s)).orWhereILike("item_code", like(s)));
+  if (s !== null) q.where((w) => w.whereILike("brand_name", like(s)).orWhereILike("generic_name", like(s)).orWhereILike("item_code", like(s)).orWhereILike("manufacturer", like(s)));
   // "low stock" = at or below the reorder level (the threshold is the lower, critical level)
   if (qBool(req.query.lowStock)) q.where("is_active", true).andWhere((w) => w.whereRaw("quantity <= reorder_level").orWhereRaw("quantity <= low_stock_threshold"));
   if (qBool(req.query.expiringSoon)) q.whereNotNull("expiry_date").andWhere("expiry_date", "<=", ymd(addDays(new Date(), 90)));
@@ -47,7 +47,7 @@ function readDrug(b: Record<string, unknown>) {
   if (!form) throw badRequest("Dosage form must be syrup, tablet, capsule, vial or other.");
   const r = {
     item_code: (str(b, "item_code") ?? "").trim(), brand_name: (str(b, "brand_name") ?? "").trim(), generic_name: (str(b, "generic_name") ?? "").trim(),
-    active_ingredient: str(b, "active_ingredient"), description: str(b, "description"), strength: str(b, "strength"), dosage_form: form,
+    active_ingredient: str(b, "active_ingredient"), manufacturer: str(b, "manufacturer"), description: str(b, "description"), strength: str(b, "strength"), dosage_form: form,
     storage_requirements: str(b, "storage_requirements"), batch_number: str(b, "batch_number"), manufactured_date: date(b, "manufactured_date"),
     expiry_date: date(b, "expiry_date"), unit_price: num(b, "unit_price") ?? 0, discount: num(b, "discount") ?? 0, quantity: int(b, "quantity") ?? 0,
     pack_size: int(b, "pack_size"), low_stock_threshold: int(b, "low_stock_threshold") ?? 0, reorder_level: int(b, "reorder_level") ?? 0,
@@ -86,7 +86,8 @@ function drugColumns(r: DrugReq) {
   };
   if (r.base_unit !== null) cols.base_unit = r.base_unit.trim() ? r.base_unit.trim().toLowerCase() : "unit";
   if (r.sell_mode !== null) cols.sell_mode = r.sell_mode;
-  const opt: Record<string, unknown> = { units_per_strip: posOrNull(r.units_per_strip), non_loose_reason: blankToNull(r.non_loose_reason), min_loose_qty: posOrNull(r.min_loose_qty),
+  // optional: only changes when sent, so other screens that save a drug cannot blank it
+  const opt: Record<string, unknown> = { manufacturer: blankToNull(r.manufacturer), units_per_strip: posOrNull(r.units_per_strip), non_loose_reason: blankToNull(r.non_loose_reason), min_loose_qty: posOrNull(r.min_loose_qty),
     dose_unit: blankToNull(r.dose_unit), content_per_unit: posOrNull(r.content_per_unit), default_dose: posOrNull(r.default_dose),
     default_frequency: blankToNull(r.default_frequency), max_days: posOrNull(r.max_days), min_days: posOrNull(r.min_days) };
   for (const [k, v] of Object.entries(opt)) if (v !== undefined) cols[k] = v;

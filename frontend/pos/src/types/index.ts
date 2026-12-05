@@ -119,6 +119,7 @@ export interface Drug {
   brand_name: string;
   generic_name: string;
   active_ingredient: string | null;
+  manufacturer?: string | null;
   description: string | null;
   strength: string | null;
   dosage_form: DosageForm;

@@ -1,7 +1,7 @@
 import { db } from "../db/knex.js";
 import { call, D, I, model, nullable, S, similarity, typeOrNull, type Image } from "./vision.js";
 
-type CatDrug = { id: number; brand_name: string; generic_name: string; strength: string | null; dosage_form: string; quantity: number; pack_size?: number | null };
+type CatDrug = { id: number; brand_name: string; generic_name: string; strength: string | null; dosage_form: string; quantity: number; pack_size?: number | null; manufacturer?: string | null };
 type Match = { drug_id: number; brand_name: string; generic_name: string | null; strength: string | null; dosage_form: string | null; quantity: number; score: number };
 
 /** Model pick + its alternatives + our own fuzzy search, de-duplicated and scored. */
@@ -41,7 +41,7 @@ export function sameMedicine(generic: string | null, strength: string | null, fo
   if (!g || !st) return [];
   return drugs.filter((d) => d.id !== excludeId && d.quantity > 0 && normGeneric(d.generic_name) === g && normStrength(d.strength) === st
     && (!form || !d.dosage_form || formKey(form) === formKey(d.dosage_form)))
-    .map((d) => ({ drug_id: d.id, brand_name: d.brand_name, generic_name: d.generic_name, strength: d.strength, dosage_form: d.dosage_form, quantity: d.quantity }));
+    .map((d) => ({ drug_id: d.id, brand_name: d.brand_name, manufacturer: d.manufacturer ?? null, generic_name: d.generic_name, strength: d.strength, dosage_form: d.dosage_form, quantity: d.quantity }));
 }
 
 // ── prescription reader (Drop & Pick) ──
@@ -60,7 +60,7 @@ const RX_GEMINI = { type: "object", required: ["lines"], propertyOrdering: ["pat
 /** input.images = photo mode; input.text = private mode (local OCR text with personal details replaced by tokens). */
 export async function readPrescription(input: { images: Image[] } | { text: string }, hint: string | null) {
   const isText = "text" in input;
-  const drugs = (await db("drugs").where({ is_active: true }).orderBy("brand_name").select("id", "brand_name", "generic_name", "strength", "dosage_form", "quantity")) as CatDrug[];
+  const drugs = (await db("drugs").where({ is_active: true }).orderBy("brand_name").select("id", "brand_name", "generic_name", "strength", "dosage_form", "quantity", "manufacturer")) as CatDrug[];
   const freqs = await db("frequency_codes").where({ is_active: true }).orderBy("sort_order");
   const catalogue = drugs.map((d) => `${d.id} | ${d.brand_name} | ${d.generic_name} | ${d.strength ?? ""} | ${d.dosage_form}`).join("\n");
   const codes = freqs.map((f) => `${f.code} = ${f.description}`).join("\n");

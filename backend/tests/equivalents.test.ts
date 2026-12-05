@@ -31,3 +31,18 @@ describe("same medicine, other brand", () => {
     expect(sameMedicine(null, "10mg", null, catalogue as any, null)).toEqual([]);              // unknown generic: suggest nothing
   });
 });
+
+import { as, login, resetDb } from "./helpers.js";
+describe("drug manufacturer", () => {
+  it("is saved, returned, searchable, and kept when a save does not send it", async () => {
+    await resetDb();
+    const admin = as(await login("admin", "Admin@123"));
+    const base = { item_code: "M1", brand_name: "Rosuvas", generic_name: "Rosuvastatin", strength: "10mg", dosage_form: "tablet", unit_price: 20, quantity: 10, is_active: true, expiry_date: "2030-01-01" };
+    const d = (await admin.post("/api/drugs", { ...base, manufacturer: "Hemas Pharmaceuticals" })).body;
+    expect(d.manufacturer).toBe("Hemas Pharmaceuticals");
+    expect((await admin.get("/api/drugs?search=hemas")).body.map((x: any) => x.id)).toContain(d.id);
+    const u = (await admin.patch(`/api/drugs/${d.id}`, { ...base, brand_name: "Rosuvas 10" }));
+    expect(u.status).toBe(200);
+    expect((await admin.get(`/api/drugs/${d.id}`)).body.manufacturer).toBe("Hemas Pharmaceuticals");
+  });
+});
