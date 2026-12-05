@@ -138,12 +138,19 @@ describe("data subject requests (Part II, s.17, s.19)", () => {
 });
 
 describe("cross-border AI reading (s.26 as amended)", () => {
-  it("is blocked without a recorded instrument or the patient's explicit consent", async () => {
-    const r = await cashier.upload("/api/prescriptions/ocr").attach("files", PNG, "rx.png");
+  it("photo mode is blocked until the paid no-retention terms are recorded", async () => {
+    const r = await cashier.upload("/api/prescriptions/ocr").field("mode", "photo").field("cross_border_consent", "true").field("pharmacist_approved", "true").attach("files", PNG, "rx.png");
     if (r.status === 503) return;   // no AI key on this machine
     expect(r.status).toBe(403);
-    expect(r.body.code).toBe("cross_border_consent_required");
+    expect(r.body.code).toBe("photo_mode_not_allowed");
   });
+  it("private mode (default) reads locally and sends nothing when the photo is unreadable", async () => {
+    const r = await cashier.upload("/api/prescriptions/ocr").attach("files", PNG, "rx.png");
+    if (r.status === 503) return;
+    expect(r.status).toBe(422);
+    expect(r.body.code).toBe("private_unreadable");
+    expect(Number((await db("ai_transmissions").count({ n: "*" }).first())?.n)).toBe(0);
+  }, 60_000);
   it("cannot be switched on generally without naming the instrument", async () => {
     expect((await admin.put("/api/privacy/settings", { ai_cross_border_enabled: true })).status).toBe(400);
     const s = ok(await admin.put("/api/privacy/settings", { ai_cross_border_enabled: true, ai_cross_border_instrument: "Google Cloud DPA + SCCs ref. 123" }));

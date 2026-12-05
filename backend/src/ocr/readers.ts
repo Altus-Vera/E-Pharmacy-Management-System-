@@ -31,13 +31,21 @@ const RX_GEMINI = { type: "object", required: ["lines"], propertyOrdering: ["pat
     lines: { type: "array", items: { type: "object", required: ["raw_text", "drug_name", "catalogue_id", "alternative_ids", "dose", "frequency_code", "days", "confidence"],
       properties: build(rxLine, nullable), propertyOrdering: Object.keys(rxLine) } } } };
 
-export async function readPrescription(images: Image[], hint: string | null) {
+/** input.images = photo mode; input.text = private mode (local OCR text with personal details replaced by tokens). */
+export async function readPrescription(input: { images: Image[] } | { text: string }, hint: string | null) {
+  const isText = "text" in input;
   const drugs = (await db("drugs").where({ is_active: true }).orderBy("brand_name").select("id", "brand_name", "generic_name", "strength", "dosage_form", "quantity")) as CatDrug[];
   const freqs = await db("frequency_codes").where({ is_active: true }).orderBy("sort_order");
   const catalogue = drugs.map((d) => `${d.id} | ${d.brand_name} | ${d.generic_name} | ${d.strength ?? ""} | ${d.dosage_form}`).join("\n");
   const codes = freqs.map((f) => `${f.code} = ${f.description}`).join("\n");
-  const system = `You read photographed doctor's prescriptions for a pharmacy in Sri Lanka. They are often handwritten and hard to read,
-and may be photos forwarded through WhatsApp (compressed, tilted, partly cropped, with a description photo alongside).
+  const intro = isText
+    ? `You read doctor's prescriptions for a pharmacy in Sri Lanka. You receive TEXT produced by optical character recognition (OCR) on our own server,
+not the photo. Expect OCR mistakes (l/1, O/0, rn/m, broken words): resolve them using the catalogue and medical knowledge, and lower confidence when you do.
+Personal details were removed before the text was sent and replaced with tokens such as [PATIENT], [DOCTOR], [PHONE], [ADDRESS], [NIC], [DOB], [REG], [NUMBER].
+Never try to guess what a token stood for; return null for patient_name and doctor_name.`
+    : `You read photographed doctor's prescriptions for a pharmacy in Sri Lanka. They are often handwritten and hard to read,
+and may be photos forwarded through WhatsApp (compressed, tilted, partly cropped, with a description photo alongside).`;
+  const system = `${intro}
 Extract every medicine line. A wrong medicine is dangerous, so be honest about uncertainty:
 - confidence "high" only when the drug name, strength and directions are all clearly legible;
   "medium" when you resolved some handwriting from context; "low" when you are guessing.
@@ -56,8 +64,9 @@ ${codes}
 
 STORE CATALOGUE (id | brand | generic | strength | form):
 ${catalogue}`;
-  const ask = "Read this prescription." + (hint?.trim() ? `\nNote from the cashier (WhatsApp message text): ${hint}` : "");
-  const r = JSON.parse(await call(system, images, ask, RX_CLAUDE, RX_GEMINI, "prescription"));
+  const note = hint?.trim() ? `\nNote from the cashier (WhatsApp message text): ${hint}` : "";
+  const ask = isText ? `Read this prescription text.${note}\n\nOCR TEXT:\n${input.text}` : `Read this prescription.${note}`;
+  const r = JSON.parse(await call(system, isText ? [] : input.images, ask, RX_CLAUDE, RX_GEMINI, "prescription"));
   const byId = new Map(drugs.map((d) => [d.id, d]));
   const codesSet = new Set(freqs.map((f) => f.code));
   const lines = (Array.isArray(r.lines) ? r.lines : []).map((l: any, i: number) => {

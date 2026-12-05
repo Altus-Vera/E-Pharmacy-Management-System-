@@ -1808,7 +1808,7 @@ export function DispensingPage() {
       <RxCopyModal open={rxCopyOpen} files={rxFiles} note={rxNote} onClose={() => setRxCopyOpen(false)}
         onSave={(f, n) => { setRxFiles(f); setRxNote(n); setRxCopyOpen(false); searchRef.current?.focus(); }} />
       <RxQueueModal open={rxQueueOpen} onClose={() => { setRxQueueOpen(false); searchRef.current?.focus(); }} />
-      <RxScanModal open={scanOpen} freqs={freqs} onClose={() => { setScanOpen(false); searchRef.current?.focus(); }}
+      <RxScanModal open={scanOpen} freqs={freqs} customerId={customer?.id ?? null} onClose={() => { setScanOpen(false); searchRef.current?.focus(); }}
         onApply={(lines, meta) => {
           let short = 0;
           for (const { drug, calc, quantity } of lines) {

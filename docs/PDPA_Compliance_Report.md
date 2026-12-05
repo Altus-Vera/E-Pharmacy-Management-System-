@@ -158,6 +158,23 @@ Legend: **System** = implemented in the software. **Org** = an organisational du
 12. **Editing one patient field blanked the others.** A patient update now changes only the fields sent, so details cannot be wiped by accident, and a child's guardian cannot be removed (s.8, Sch. II(a)).
 13. **Staff were not told how their own data is used.** Each staff member must read the staff privacy notice and sign a confidentiality declaration at sign-in, renewed yearly. This is recorded automatically in the training register (s.11 for staff data, s.10, Circular 01/2026).
 14. **Breach timing was not checked.** The compliance check now flags any medium or high breach not notified to the Authority within 72 hours of detection (s.23, draft breach rules).
+15. **Prescription photos (health data) were sent to Google in full.** Private mode is now the default: the photo is read locally and only de-identified text is sent. Photo mode is gated, metadata is stripped, endpoints are allow-listed, and every request is in a hash-chained ledger (s.10, s.26).
+
+## AI reading: how patient data is kept from the AI provider (s.10, s.26)
+
+| Layer | What it does | Assurance |
+|---|---|---|
+| **Private mode** (default) | The photo is read on the pharmacy's own server (tesseract.js, no network). Names, doctor, registration numbers, addresses, phones, NIC, emails and long numbers are removed. Then **only lines that look like prescription content are kept**: every other line is dropped, so OCR-garbled names cannot slip through. Only that text is sent; the photo never leaves. Identity is put back locally. | Technical: nothing personal is sent |
+| Send-time guard | Private mode refuses to send if a photo is attached or if a phone, NIC, email or long number is still in the text. | Technical |
+| **Photo mode** (fallback for unreadable handwriting) | Allowed only when an administrator has recorded paid, no-training, no-retention provider terms; a pharmacist approves the scan; and there is a s.26 basis (instrument or the patient's consent). Hidden photo metadata (EXIF/GPS, XMP, IPTC, PNG text) is stripped first. | Contractual and logged |
+| Approved endpoints only | Data can go only to `generativelanguage.googleapis.com` or `api.anthropic.com`, over HTTPS. Any other address is blocked in code. | Technical |
+| **Tamper-evident ledger** | Every request is recorded: time, staff member, mode, legal basis, provider, model, endpoint, photo count, byte size, SHA-256 of the exact bytes sent, SHA-256 of the reply and outcome. In private mode, the exact text sent is also stored. Each entry is hash-chained to the previous one. **ERP > Data Protection > AI data flow audit > Verify ledger** recomputes the chain and writes the latest hash to the audit log, so edits, deletions and cut-off entries are detectable. | Verifiable by an auditor |
+
+**Tested on real prescription photos from this pharmacy:**
+- All four printed photos were read locally with every medicine line kept and no identifier left, including an OCR-garbled patient line.
+- The two handwritten photos were correctly refused by private mode and sent nowhere.
+
+**What cannot be proven from our side:** what the AI provider does with what it receives. In private mode it receives no personal data. For photo mode, keep the provider's terms and certificates on file. Running a vision model on the pharmacy's own server is the remaining step to keep handwriting in-house too.
 
 ## What the pharmacy must still do (organisational)
 

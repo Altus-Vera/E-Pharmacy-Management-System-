@@ -1,6 +1,9 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { config } from "../config.js";
 import { logger } from "../lib/logger.js";
+import { aiContext, assertAllowedHost, recordTransmission } from "../lib/aiLedger.js";
+import { leftoverIdentifiers } from "./deidentify.js";
+import { stripMetadata } from "./stripMetadata.js";
 
 /** A reading-service failure with the HTTP status to return and a user-safe message. */
 export class OcrServiceError extends Error { constructor(public status: number, message: string) { super(message); } }
@@ -18,25 +21,42 @@ export const enabled = () => !!(provider() === "gemini" ? config.ocr.geminiKey :
 export type Image = { bytes: Buffer; type: string };
 
 /** Sends images + instructions to the configured vision model and returns its JSON text. */
-export function call(system: string, images: Image[], ask: string, claudeSchema: object, geminiSchema: object, what: string): Promise<string> {
-  return provider() === "gemini" ? gemini(system, images, ask, geminiSchema, what) : claude(system, images, ask, claudeSchema, what);
+export async function call(system: string, images: Image[], ask: string, claudeSchema: object, geminiSchema: object, what: string): Promise<string> {
+  const mode = aiContext.getStore()?.mode;
+  if (mode === "private") {
+    // private mode must never carry a photo or a direct identifier: refuse rather than send
+    if (images.length) throw new OcrServiceError(500, "Private mode refused to send a photo.");
+    const left = leftoverIdentifiers(ask);
+    if (left.length) throw new OcrReadError(`Private mode stopped: the text still contained a possible ${left.join(", ")}. Enter the lines by hand.`);
+  }
+  const clean = images.map((i) => ({ ...i, bytes: stripMetadata(i.bytes, i.type) }));   // no GPS / camera / time metadata leaves the server
+  return provider() === "gemini" ? gemini(system, clean, ask, geminiSchema, what) : claude(system, clean, ask, claudeSchema, what);
 }
+const sentText = (ask: string) => (aiContext.getStore()?.mode === "private" ? ask : null);
 
 async function claude(system: string, images: Image[], ask: string, schema: object, what: string): Promise<string> {
-  const client = new Anthropic({ apiKey: config.ocr.anthropicKey, timeout: 150_000, maxRetries: 2 });
+  const baseURL = "https://api.anthropic.com";
+  assertAllowedHost(baseURL);
+  const client = new Anthropic({ apiKey: config.ocr.anthropicKey, baseURL, timeout: 150_000, maxRetries: 0 });
   const content: any[] = images.map((i) => i.type === "application/pdf"
     ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: i.bytes.toString("base64") } }
     : { type: "image", source: { type: "base64", media_type: i.type, data: i.bytes.toString("base64") } });
   content.push({ type: "text", text: ask });
   let resp: any;
+  const params = {
+    model: CLAUDE_MODEL, max_tokens: 16000,
+    system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+    messages: [{ role: "user", content }],
+    output_config: { effort: "high", format: { type: "json_schema", schema } },
+  };
+  const payload = JSON.stringify(params);
+  const rec = (outcome: string, response?: string) => recordTransmission({ provider: "anthropic", model: CLAUDE_MODEL, endpoint: `${baseURL}/v1/messages`,
+    payload, imageCount: images.length, sentText: sentText(ask), outcome, response });
   try {
-    resp = await client.messages.create({
-      model: CLAUDE_MODEL, max_tokens: 16000,
-      system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-      messages: [{ role: "user", content }],
-      output_config: { effort: "high", format: { type: "json_schema", schema } },
-    } as any);
+    resp = await client.messages.create(params as any);
+    await rec("ok", JSON.stringify(resp.content ?? null));
   } catch (e) {
+    await rec(`error ${(e as any)?.status ?? (e as Error).name}`);
     if (e instanceof Anthropic.RateLimitError) throw new OcrServiceError(429, "The reading service is busy. Try again in a minute.");
     logger.error({ err: (e as Error).message }, "Claude reading failed");
     throw new OcrServiceError(502, "The reading service could not be reached. Enter the lines by hand or try again.");
@@ -60,18 +80,26 @@ async function gemini(system: string, images: Image[], ask: string, schema: obje
   const models = [model()];
   const fb = config.ocr.geminiFallbackModel;
   if (fb && fb !== "none" && fb !== models[0]) models.push(fb);
-  let raw = "", code = 0;
+  let raw = "", code = 0, endpoint = "";
+  const rec = (m: string, outcome: string, response?: string) => recordTransmission({ provider: "gemini", model: m, endpoint, payload,
+    imageCount: images.length, sentText: sentText(ask), outcome, response });
   for (const m of models) {
     const isLast = m === models.at(-1);
     const started = Date.now();
     try {
       // when a backup exists, don't let a struggling main model hold the cashier for long
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`, {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent`;
+      assertAllowedHost(url);
+      endpoint = url;
+      const r = await fetch(url, {
         method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": config.ocr.geminiKey! }, body: payload,
         signal: AbortSignal.timeout(isLast ? 150_000 : 30_000),
       });
       raw = await r.text(); code = r.status;
+      await rec(m, code >= 200 && code < 300 ? "ok" : `http ${code}`, raw);
     } catch (e) {
+      if ((e as Error).message?.startsWith("Blocked:")) throw e;
+      await rec(m, `no answer (${(e as Error).name})`);
       logger.warn({ model: m, secs: Math.round((Date.now() - started) / 1000), err: (e as Error).name }, "OCR (Gemini) no answer");
       if (isLast) throw new OcrServiceError(504, "Google took too long to answer. Try again, or enter the lines by hand.");
       code = 504; continue;

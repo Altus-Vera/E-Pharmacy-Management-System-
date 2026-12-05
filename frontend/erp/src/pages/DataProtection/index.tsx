@@ -16,11 +16,11 @@ import { normalizeRole } from "../../utils/roles";
 import s from "../../styles/erp.module.css";
 
 type Row = Record<string, any>;
-type Tab = "compliance" | "requests" | "breaches" | "complaints" | "processors" | "activities" | "dpia" | "training" | "retention" | "notice" | "settings";
+type Tab = "compliance" | "requests" | "breaches" | "complaints" | "processors" | "activities" | "dpia" | "training" | "retention" | "notice" | "settings" | "ai";
 const TABS: [Tab, string][] = [
   ["compliance", "Compliance check"], ["requests", "Data subject requests"], ["breaches", "Breaches"], ["complaints", "Complaints"],
   ["processors", "Processors"], ["activities", "Records of processing"], ["dpia", "Impact assessments"], ["training", "Staff training"],
-  ["retention", "Retention"], ["notice", "Privacy notice"], ["settings", "Settings & DPO"],
+  ["retention", "Retention"], ["ai", "AI data flow audit"], ["notice", "Privacy notice"], ["settings", "Settings & DPO"],
 ];
 const today = () => new Date().toISOString().slice(0, 10);
 const statusVariant = (st: string) => (st === "pass" ? "success" : st === "warn" ? "warning" : st === "fail" ? "danger" : "neutral");
@@ -44,6 +44,7 @@ export function DataProtectionPage() {
       {tab === "retention" && <Retention />}
       {tab === "notice" && <Notice />}
       {tab === "settings" && <Settings />}
+      {tab === "ai" && <AiAudit />}
     </div>
   );
 }
@@ -314,6 +315,67 @@ function Training() {
   );
 }
 
+// ── AI data flow audit (tamper-evident ledger of everything sent to outside AI services) ──
+function AiAudit() {
+  const [data, setData] = useState<{ rows: Row[]; totals: Record<string, number> } | null>(null);
+  const [mode, setMode] = useState("");
+  const [verify, setVerify] = useState<Row | null>(null);
+  const [open, setOpen] = useState<Row | null>(null);
+  const [error, setError] = useState("");
+  const load = () => api.get("/privacy/ai-ledger", { params: { mode: mode || undefined, take: 500 } }).then((r) => setData(r.data)).catch((e) => setError(apiError(e)));
+  useEffect(() => { load(); }, [mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  const t = data?.totals ?? {};
+  const removed = (r: Row) => Object.values((r.redactions ?? {}) as Record<string, number>).reduce((a, b) => a + b, 0);
+  return (
+    <>
+      <h3>AI data flow audit (s.10, s.12, s.26)</h3>
+      <p className={s.muted}>Every request sent to an outside AI service is recorded here with a SHA-256 fingerprint of the exact bytes sent.
+        Each entry is chained to the one before it, so changing or deleting any entry is detected by “Verify ledger”.
+        In private mode the exact text that left the server is stored, so you can see that it held no photo and no personal details.</p>
+      <div className={s.toolbar}>
+        <span>Private (text only): <b>{t.private ?? 0}</b></span>
+        <span>Photo mode: <b>{t.photo ?? 0}</b></span>
+        <span>Supplier invoices: <b>{t.document ?? 0}</b></span>
+        <select className={s.select} value={mode} onChange={(e) => setMode(e.target.value)}>
+          <option value="">All</option><option value="private">Private</option><option value="photo">Photo</option><option value="document">Invoices</option>
+        </select>
+        <Button onClick={async () => { setError(""); try { setVerify((await api.get("/privacy/ai-ledger/verify")).data); } catch (e) { setError(apiError(e)); } }}>Verify ledger</Button>
+        <Button variant="secondary" onClick={() => exportCsv("ai-data-flow.csv", [["id", "sent", "staff", "purpose", "mode", "provider", "model", "photos", "bytes", "payload_sha256", "legal_basis", "removed", "outcome", "entry_hash", "prev_hash"],
+          ...(data?.rows ?? []).map((r) => [r.id, r.created_iso, r.username, r.purpose, r.mode, r.provider, r.model, r.image_count, r.payload_bytes, r.payload_sha256, r.legal_basis, JSON.stringify(r.redactions ?? {}), r.outcome, r.entry_hash, r.prev_hash])])}>Export CSV</Button>
+      </div>
+      {verify && (verify.ok
+        ? <div style={{ color: "var(--color-success)", margin: "6px 0" }}>✔ Ledger verified: {verify.checked} entries, none changed or removed. Latest hash {String(verify.head).slice(0, 16)}… (recorded in the audit log)</div>
+        : <div className={s.error}>✖ Ledger check FAILED at entry #{verify.broken_at}: {verify.reason}</div>)}
+      {error && <div className={s.error}>{error}</div>}
+      <Table<Row> columns={[
+        { key: "id", header: "#" },
+        { key: "created_iso", header: "Sent", render: (r) => formatDateTime(r.created_iso) },
+        { key: "username", header: "Staff" },
+        { key: "purpose", header: "Purpose" },
+        { key: "mode", header: "Mode", render: (r) => <Badge variant={r.mode === "private" ? "success" : r.mode === "photo" ? "warning" : "neutral"}>{r.mode}</Badge> },
+        { key: "provider", header: "Provider / model", render: (r) => `${r.provider} · ${r.model}` },
+        { key: "image_count", header: "Photos sent" },
+        { key: "redactions", header: "Removed", render: (r) => (r.mode === "private" ? removed(r) : "—") },
+        { key: "outcome", header: "Outcome" },
+        { key: "payload_sha256", header: "Fingerprint", render: (r) => <code title={r.payload_sha256}>{String(r.payload_sha256).slice(0, 12)}…</code> },
+        { key: "view", header: "", render: (r) => <Button size="sm" variant="secondary" onClick={() => setOpen(r)}>Details</Button> },
+      ]} data={data?.rows ?? []} rowKey={(r) => r.id} emptyMessage="Nothing has been sent to an AI service yet." />
+      <Modal open={!!open} onClose={() => setOpen(null)} title={`AI request #${open?.id}`}>
+        {open && <div style={{ fontSize: 13, display: "grid", gap: 6 }}>
+          <div><b>Endpoint:</b> {open.endpoint}</div>
+          <div><b>Legal basis:</b> {open.legal_basis ?? "—"}</div>
+          <div><b>Bytes sent:</b> {open.payload_bytes} · <b>Photos:</b> {open.image_count}</div>
+          <div><b>Payload SHA-256:</b> <code>{open.payload_sha256}</code></div>
+          <div><b>Response SHA-256:</b> <code>{open.response_sha256 ?? "—"}</code></div>
+          <div><b>Entry hash:</b> <code>{open.entry_hash}</code><br /><b>Previous:</b> <code>{open.prev_hash}</code></div>
+          {open.redactions && <div><b>Removed before sending:</b> {Object.entries(open.redactions).map(([k, v]) => `${k} × ${v}`).join(", ")}</div>}
+          {open.sent_text && <div><b>Exact text sent (no photo):</b><pre style={{ whiteSpace: "pre-wrap", maxHeight: 260, overflow: "auto", background: "var(--color-surface-raised, #f6f6f6)", padding: 8 }}>{String(open.sent_text).split("OCR TEXT:").pop()}</pre></div>}
+        </div>}
+      </Modal>
+    </>
+  );
+}
+
 // ── retention ──
 function Retention() {
   const [data, setData] = useState<Row | null>(null);
@@ -390,6 +452,12 @@ function Settings() {
       <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" disabled={!isAdmin} checked={!!row.ai_cross_border_enabled} onChange={(e) => set("ai_cross_border_enabled", e.target.checked)} /> Allow for all patients under a binding instrument (otherwise each patient must consent per scan)</label>
       <div className={s.field} style={{ marginTop: 8 }}><span className={s.fieldLabel}>Binding instrument adopted with the AI provider (contract clauses / DPA reference)</span>
         <textarea className={s.select} disabled={!isAdmin} style={{ minHeight: 60, width: "100%" }} value={row.ai_cross_border_instrument ?? ""} onChange={(e) => set("ai_cross_border_instrument", e.target.value)} /></div>
+      <h3>AI provider terms (photo mode)</h3>
+      <p className={s.muted}>Prescriptions are read privately by default (only anonymous text is sent). Photo mode, for handwriting our server cannot read, sends the photo itself.
+        Turn it on only after moving the Google key to a paid (billing-enabled) project whose terms say the data is not used for training and not kept, e.g. Vertex AI with zero data retention.</p>
+      <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" disabled={!isAdmin} checked={!!row.ai_provider_zdr_confirmed} onChange={(e) => set("ai_provider_zdr_confirmed", e.target.checked)} /> Paid account confirmed: the provider does not train on or keep our data (allows photo mode)</label>
+      <div className={s.field} style={{ marginTop: 8 }}><span className={s.fieldLabel}>Reference to those terms (project ID, agreement name/date, zero-retention setting)</span>
+        <textarea className={s.select} disabled={!isAdmin} style={{ minHeight: 50, width: "100%" }} value={row.ai_provider_terms_reference ?? ""} onChange={(e) => set("ai_provider_terms_reference", e.target.value)} /></div>
       <h3>Programme</h3>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
         {txt("programme_last_reviewed_on", "Programme last reviewed by management (s.12(1)(g))", "date")}

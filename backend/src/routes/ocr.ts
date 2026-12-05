@@ -9,6 +9,22 @@ import { getSettings, logAccess, readJsonProtected } from "../lib/privacy.js";
 import { logger } from "../lib/logger.js";
 import { enabled, model, OcrReadError, OcrServiceError, provider, type Image } from "../ocr/vision.js";
 import { readInvoice, readPrescription } from "../ocr/readers.js";
+import { readLocally, readable } from "../ocr/localOcr.js";
+import { deidentify } from "../ocr/deidentify.js";
+import { aiContext, type AiContext } from "../lib/aiLedger.js";
+import { db } from "../db/knex.js";
+
+/** Photo mode sends the photo itself abroad: allowed only on a paid, no-retention account, with the pharmacist's approval and a s.26 basis. */
+export function photoModeProblem(s: any, consent: boolean, approved: boolean): { code: string; detail: string } | null {
+  if (!s.ai_provider_zdr_confirmed || !String(s.ai_provider_terms_reference ?? "").trim())
+    return { code: "photo_mode_not_allowed", detail: "Photo mode is off: an administrator must first record the paid Google account terms (no training on, and no keeping of, our data) in Data Protection > Settings. Enter the lines by hand." };
+  if (!approved) return { code: "pharmacist_approval_required", detail: "A pharmacist must approve sending this photo (tick the approval box)." };
+  const instrument = s.ai_cross_border_enabled && String(s.ai_cross_border_instrument ?? "").trim();
+  if (!instrument && !consent) return { code: "cross_border_consent_required",
+    detail: "Photo mode sends the prescription photo outside Sri Lanka. Ask the patient: they must agree after being told the photo is processed abroad by the AI provider. Then tick the consent box and try again." };
+  return null;
+}
+const photoModeAvailable = (s: any) => !!(s.ai_provider_zdr_confirmed && String(s.ai_provider_terms_reference ?? "").trim());
 
 const rxDir = () => path.join(config.uploadsDir, "rx-ocr");
 const grnDir = () => path.join(config.uploadsDir, "grn-ocr");
@@ -31,7 +47,8 @@ const listScanFiles = async (dir: string, id: string) =>
 // ── prescription photos (Drop & Pick) ──
 export const rxOcrRouter = Router();
 rxOcrRouter.use(requireRoles(G.Pos));
-rxOcrRouter.get("/status", h(async (_req, res) => { const st = await getSettings(); res.json({ ...status(), cross_border_allowed: !!(st.ai_cross_border_enabled && String(st.ai_cross_border_instrument ?? "").trim()) }); }));
+rxOcrRouter.get("/status", h(async (_req, res) => { const st = await getSettings();
+  res.json({ ...status(), private_mode: true, photo_mode_available: photoModeAvailable(st), cross_border_allowed: !!(st.ai_cross_border_enabled && String(st.ai_cross_border_instrument ?? "").trim()) }); }));
 
 /** Upload 1–4 photos (prescription + any description photo). Optional hint = the WhatsApp message text. scan_id re-reads an earlier scan. */
 rxOcrRouter.post("/", upload(5_000_000).array("files", 4), h(async (req: Request, res: Response) => {
@@ -39,13 +56,12 @@ rxOcrRouter.post("/", upload(5_000_000).array("files", 4), h(async (req: Request
   await ensureDir(rxDir());
   const b = body(req), files = (req.files as Express.Multer.File[] | undefined) ?? [];
   const hint = str(b, "hint");
-  // PDPA s.26 (as amended): a prescription photo is health data and the AI provider is outside Sri Lanka.
-  // Allowed only under a recorded binding instrument (s.26(2)), or with this patient's explicit, informed consent (s.26(3)(a)).
+  // Private mode (default): the photo is read on our server, personal details are removed, and only that text is sent.
+  // Photo mode: the photo itself is sent, only under photoModeProblem()'s conditions (PDPA s.26).
+  const mode: "private" | "photo" = str(b, "mode") === "photo" ? "photo" : "private";
   const s = await getSettings();
-  const consent = bool(b, "cross_border_consent") === true;
-  const basis = s.ai_cross_border_enabled && String(s.ai_cross_border_instrument ?? "").trim() ? `s.26(2) instrument: ${s.ai_cross_border_instrument}` : consent ? "s.26(3)(a) explicit consent of the patient" : null;
-  if (!basis) return res.status(403).json({ code: "cross_border_consent_required",
-    detail: "AI reading sends the prescription photo outside Sri Lanka. Ask the patient: they must agree after being told the photo is processed abroad by the AI provider. Then tick the consent box and try again." });
+  const consent = bool(b, "cross_border_consent") === true, approved = bool(b, "pharmacist_approved") === true;
+  if (mode === "photo") { const p = photoModeProblem(s, consent, approved); if (p) return res.status(403).json(p); }
   let id = str(b, "scan_id") ? scanKey(str(b, "scan_id")!) : null;
   const images: Image[] = [];
   if (id && files.length === 0) {
@@ -59,11 +75,37 @@ rxOcrRouter.post("/", upload(5_000_000).array("files", 4), h(async (req: Request
     let i = 0;
     for (const { f, t } of checked) { images.push({ bytes: f.buffer, type: t }); await writeProtected(path.join(rxDir(), `${id}_${i++}${extFor(t)}`), f.buffer); }
   }
+  const ctx: AiContext = { userId: req.user?.id ?? null, username: req.user?.username ?? null, purpose: "prescription", mode, basis: null, ids: [] };
   try {
-    const result = await readPrescription(images, hint);
-    await writeProtected(path.join(rxDir(), `${id}.read.json`), JSON.stringify({ at: new Date(), user: req.user?.username, hint, cross_border_basis: basis, result }, null, 2));
+    let result: any, redactions: Record<string, number> | null = null, localConfidence: number | null = null;
+    if (mode === "private") {
+      const local = await readLocally(images.map((i) => i.bytes));
+      localConfidence = local.confidence;
+      if (!readable(local)) return res.status(422).json({ code: "private_unreadable", scan_id: id, photo_mode_available: photoModeAvailable(s), local_confidence: local.confidence,
+        detail: "This prescription could not be read clearly on our own server (often handwriting). Enter the lines by hand" + (photoModeAvailable(s) ? ", or use photo mode with the patient's consent." : ".") });
+      const cid = Number(str(b, "customer_id") ?? NaN);
+      const cust = Number.isInteger(cid) ? await db("customers").where({ id: cid }).first("name", "contact_number", "address") : null;
+      const doctorNames = (await db("doctors").select("name")).map((d: any) => d.name).filter(Boolean);
+      const drugWords = [...new Set((await db("drugs").where({ is_active: true }).select("brand_name", "generic_name"))
+        .flatMap((d: any) => `${d.brand_name ?? ""} ${d.generic_name ?? ""}`.toLowerCase().split(/[^a-z]+/)))];
+      const di = deidentify(local.text, { drugWords, patientName: cust?.name, patientPhone: cust?.contact_number, patientAddress: cust?.address, doctorNames });
+      const dh = hint ? deidentify(hint, { drugWords, patientName: cust?.name, patientPhone: cust?.contact_number, patientAddress: cust?.address, doctorNames }) : null;
+      redactions = { ...di.redactions };
+      for (const [k, v] of Object.entries(dh?.redactions ?? {})) redactions[k] = (redactions[k] ?? 0) + v;
+      ctx.basis = "Private mode: de-identified text only, no photo and no direct identifiers sent";
+      ctx.redactions = redactions;
+      result = await aiContext.run(ctx, () => readPrescription({ text: di.text }, dh?.text ?? null));
+      result.patient_name = cust?.name ?? di.found.patient ?? null;     // identity is put back here, on our server
+      result.doctor_name = di.found.doctor ?? null;
+    } else {
+      ctx.basis = s.ai_cross_border_enabled && String(s.ai_cross_border_instrument ?? "").trim() ? `s.26(2) instrument: ${s.ai_cross_border_instrument}` : "s.26(3)(a) explicit consent of the patient";
+      ctx.basis += `; pharmacist approved; provider terms: ${s.ai_provider_terms_reference}`;
+      result = await aiContext.run(ctx, () => readPrescription({ images }, hint));
+    }
+    const privacy = { mode, legal_basis: ctx.basis, redactions, local_confidence: localConfidence, ledger_ids: ctx.ids };
+    await writeProtected(path.join(rxDir(), `${id}.read.json`), JSON.stringify({ at: new Date(), user: req.user?.username, hint, cross_border_basis: mode === "photo" ? ctx.basis : null, privacy, result }, null, 2));
     const urls = (await listScanFiles(rxDir(), id)).map((f) => `/uploads/rx-ocr/${f}`);
-    res.json({ scan_id: id, images: urls, result });
+    res.json({ scan_id: id, images: urls, result, privacy });
   } catch (e) { sendOcrError(res, e, id); }
 }));
 
@@ -145,7 +187,8 @@ grnOcrRouter.post("/", upload(10_000_000).array("files", 4), h(async (req, res) 
   let i = 0;
   for (const { f, t } of checked) { images.push({ bytes: f.buffer, type: t }); await writeProtected(path.join(grnDir(), `${id}_${i++}${extFor(t)}`), f.buffer); }
   try {
-    const result = await readInvoice(images, str(body(req), "hint"));
+    const result = await aiContext.run({ userId: req.user?.id ?? null, username: req.user?.username ?? null, purpose: "invoice", mode: "document", basis: "Supplier invoice (business document)", ids: [] },
+      () => readInvoice(images, str(body(req), "hint")));
     await writeProtected(path.join(grnDir(), `${id}.read.json`), JSON.stringify({ at: new Date(), user: req.user?.username, hint: str(body(req), "hint"), result }, null, 2));
     res.json({ scan_id: id, result });
   } catch (e) { sendOcrError(res, e); }

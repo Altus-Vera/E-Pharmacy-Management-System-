@@ -21,6 +21,7 @@ interface OcrLine {
 }
 interface OcrResponse {
   scan_id: string; images: string[];
+  privacy?: { mode: "private" | "photo"; legal_basis: string | null; redactions: Record<string, number> | null; local_confidence: number | null; ledger_ids: number[] };
   result: { patient_name: string | null; doctor_name: string | null; rx_date: string | null; notes: string | null; lines: OcrLine[]; warnings: string[]; model: string };
 }
 interface Row {
@@ -32,8 +33,10 @@ interface Row {
 const apiError = (e: unknown) => { const x = e as { response?: { data?: { detail?: string } }; message?: string }; return x?.response?.data?.detail ?? x?.message ?? "Request failed"; };
 const uid = () => Math.random().toString(36).slice(2);
 
-export function RxScanModal({ open, freqs, onClose, onApply }: {
+export function RxScanModal({ open, freqs, onClose, onApply, customerId }: {
   open: boolean;
+  /** linked patient: their known name/phone/address are removed from the text before it is sent (private mode) */
+  customerId?: number | null;
   freqs: FrequencyCode[];
   onClose: () => void;
   /** lines the cashier confirmed: either a days calculation or a plain quantity */
@@ -44,6 +47,9 @@ export function RxScanModal({ open, freqs, onClose, onApply }: {
   const [hint, setHint] = useState("");
   const [abroadOk, setAbroadOk] = useState(false);          // PDPA s.26: under the pharmacy's binding instrument
   const [consent, setConsent] = useState(false);            // or this patient's explicit consent
+  const [approved, setApproved] = useState(false);          // pharmacist approves sending the photo itself
+  const [photoAvail, setPhotoAvail] = useState(false);      // admin recorded paid, no-retention provider terms
+  const [unreadable, setUnreadable] = useState<string | null>(null);   // scan id that private mode could not read
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [scan, setScan] = useState<OcrResponse | null>(null);
@@ -57,8 +63,9 @@ export function RxScanModal({ open, freqs, onClose, onApply }: {
   useEffect(() => {
     if (!open) return;
     setFiles([]); setPreviews([]); setHint(""); setErr(""); setScan(null); setRows([]); setShown(0); setZoom(1); setSearch(null);
-    setConsent(false);
-    api.get<{ enabled: boolean; cross_border_allowed?: boolean }>("/prescriptions/ocr/status").then((r) => { setEnabled(r.data.enabled); setAbroadOk(!!r.data.cross_border_allowed); }).catch(() => setEnabled(false));
+    setConsent(false); setApproved(false); setUnreadable(null);
+    api.get<{ enabled: boolean; cross_border_allowed?: boolean; photo_mode_available?: boolean }>("/prescriptions/ocr/status")
+      .then((r) => { setEnabled(r.data.enabled); setAbroadOk(!!r.data.cross_border_allowed); setPhotoAvail(!!r.data.photo_mode_available); }).catch(() => setEnabled(false));
   }, [open]);
 
   // paste a photo straight from WhatsApp Desktop / Web (Ctrl+V)
@@ -80,16 +87,20 @@ export function RxScanModal({ open, freqs, onClose, onApply }: {
     setPreviews(next.map((f) => URL.createObjectURL(f)));
   }
 
-  async function read(again = false) {
+  async function read(again = false, mode: "private" | "photo" = "private") {
     setBusy(true); setErr("");
     try {
       const fd = new FormData();
-      if (again && scan) fd.append("scanId", scan.scan_id);
+      const reuse = mode === "photo" && unreadable ? unreadable : again && scan ? scan.scan_id : null;
+      if (reuse) fd.append("scan_id", reuse);
       else files.forEach((f) => fd.append("files", f));
       if (hint.trim()) fd.append("hint", hint.trim());
+      fd.append("mode", again && scan?.privacy?.mode === "photo" ? "photo" : mode);
+      if (customerId) fd.append("customer_id", String(customerId));
       if (consent) fd.append("cross_border_consent", "true");
+      if (approved) fd.append("pharmacist_approved", "true");
       const r = (await api.post<OcrResponse>("/prescriptions/ocr", fd, { timeout: 180000, headers: { "Content-Type": "multipart/form-data" } })).data;
-      setScan(r);
+      setScan(r); setUnreadable(null);
       const next: Row[] = r.result.lines.map((l) => ({
         id: uid(), raw: l.raw_text, confidence: l.confidence, note: l.note,
         drugId: l.matched_drug_id, matches: l.matches,
@@ -98,7 +109,11 @@ export function RxScanModal({ open, freqs, onClose, onApply }: {
       }));
       setRows(next);
       next.forEach((row) => void recalc(row));
-    } catch (e) { setErr(apiError(e)); }
+    } catch (e) {
+      const d = (e as { response?: { data?: { code?: string; scan_id?: string } } })?.response?.data;
+      if (d?.code === "private_unreadable" && d.scan_id) setUnreadable(d.scan_id);
+      setErr(apiError(e));
+    }
     finally { setBusy(false); }
   }
 
@@ -203,11 +218,30 @@ export function RxScanModal({ open, freqs, onClose, onApply }: {
             <textarea className={styles.hint} rows={2} value={hint} onChange={(e) => setHint(e.target.value)}
               placeholder={scan ? "e.g. line 2 is Augmentin 625, not Amoxil" : "e.g. for my mother, 3 days only"} />
           </label>
-          {!abroadOk && !scan && (
-            <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, marginTop: 8 }}>
-              <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-              <span>The patient agrees: the photo is sent outside Sri Lanka to our AI service to be read, then deleted after the retention period. (Required by the Personal Data Protection Act, s.26. If they say no, enter the lines by hand.)</span>
-            </label>
+          {!scan && !unreadable && (
+            <div style={{ fontSize: 12, marginTop: 8, opacity: 0.85 }}>
+              🔒 <b>Private mode:</b> the photo is read on this pharmacy's server. Names, phone numbers, addresses and ID numbers are removed,
+              and only the medicine text is sent to the AI. The photo never leaves the pharmacy.
+            </div>
+          )}
+          {unreadable && !scan && (
+            <div style={{ border: "1px solid #f0c36d", background: "#fff7e0", color: "#5a4300", borderRadius: 8, padding: 8, marginTop: 8, fontSize: 13 }}>
+              <b>Could not be read privately</b> (usually handwriting).
+              {photoAvail ? <>
+                <div style={{ marginTop: 4 }}>Photo mode sends the photo itself to Google's AI outside Sri Lanka, on a paid account that does not keep or train on it.</div>
+                <label style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 6 }}>
+                  <input type="checkbox" checked={approved} onChange={(e) => setApproved(e.target.checked)} />
+                  <span>I am the pharmacist and I approve sending this photo.</span>
+                </label>
+                {!abroadOk && <label style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 4 }}>
+                  <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+                  <span>The patient agrees after being told the photo is processed abroad (PDPA s.26). If they say no, enter the lines by hand.</span>
+                </label>}
+                <div style={{ marginTop: 6 }}>
+                  <Button disabled={busy || !approved || (!abroadOk && !consent)} onClick={() => void read(false, "photo")}>Read with photo mode</Button>
+                </div>
+              </> : <div style={{ marginTop: 4 }}>Enter the lines by hand. (Photo mode is off until an administrator records the paid, no-retention Google terms.)</div>}
+            </div>
           )}
         </div>
 
@@ -216,10 +250,15 @@ export function RxScanModal({ open, freqs, onClose, onApply }: {
           {enabled === false && <div className={styles.err}>Prescription reading is not set up on the server (Google GEMINI_API_KEY missing). Ask the administrator.</div>}
           {err && <div className={styles.err}>{err}</div>}
           {!scan && !busy && <div className={styles.help}>
-            The photo is read by AI. Handwriting is never 100% certain, so you will check every line against the photo and tick it before it goes on the bill.
+            The prescription is read on our server, and only anonymous medicine text goes to the AI. Reading is never 100% certain, so you will check every line against the photo and tick it before it goes on the bill.
           </div>}
           {busy && !scan && <div className={styles.help}>Reading the prescription… this can take 10–30 seconds.</div>}
           {scan && <>
+            {scan.privacy && <div style={{ fontSize: 12, marginBottom: 6, color: scan.privacy.mode === "private" ? "#1b6e3a" : "#8a5a00" }}>
+              {scan.privacy.mode === "private"
+                ? `🔒 Read privately: no photo and no personal details left the pharmacy (${Object.values(scan.privacy.redactions ?? {}).reduce((a, b) => a + b, 0)} item(s) removed before sending).`
+                : "📷 Photo mode: the photo was sent to the AI with pharmacist approval. Logged in the AI audit."}
+            </div>}
             <div className={styles.meta}>
               {scan.result.patient_name && <span>Patient: <b>{scan.result.patient_name}</b></span>}
               {scan.result.doctor_name && <span>Doctor: <b>{scan.result.doctor_name}</b></span>}

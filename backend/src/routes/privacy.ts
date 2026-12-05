@@ -6,6 +6,7 @@ import { config } from "../config.js";
 import { db } from "../db/knex.js";
 import { G, requireRoles } from "../lib/auth.js";
 import { badRequest, body, bool, date, h, idParam, int, notFound, str, todayUtc, uid } from "../lib/http.js";
+import { verifyLedger } from "../lib/aiLedger.js";
 import {
   anonymiseCustomer, CAPACITIES, dueDate, exportCustomer, getSettings, isChild, latestExtension, logAccess,
   privacyNotice, purgeAuditLog, purgeOcrImages, REFUSAL_GROUNDS, REQUEST_TYPES, retentionDue,
@@ -48,7 +49,7 @@ privacyRouter.post("/my-declaration", h(async (req, res) => {
 // ── settings (controller, DPO, retention, cross-border) ──
 const SETTING_KEYS = ["controller_name", "controller_address", "controller_phone", "controller_email", "controller_registration", "dpo_name", "dpo_email", "dpo_phone",
   "dpo_outsourced", "dpo_reported_to_authority_on", "customer_retention_years", "ocr_image_retention_days", "audit_retention_years", "ai_cross_border_enabled",
-  "ai_cross_border_instrument", "notice_extra", "programme_last_reviewed_on"];
+  "ai_cross_border_instrument", "notice_extra", "programme_last_reviewed_on", "ai_provider_zdr_confirmed", "ai_provider_terms_reference"];
 privacyRouter.get("/settings", M, h(async (_req, res) => res.json(await getSettings())));
 privacyRouter.put("/settings", requireRoles(["SystemAdministrator"]), h(async (req, res) => {
   const b = body(req), old = await getSettings();
@@ -56,6 +57,8 @@ privacyRouter.put("/settings", requireRoles(["SystemAdministrator"]), h(async (r
   for (const k of ["customer_retention_years", "ocr_image_retention_days", "audit_retention_years"]) if (k in upd) {
     const v = Number(upd[k]); if (!Number.isInteger(v) || v < 1 || v > 100 * 365) throw badRequest("Retention periods must be whole numbers above zero."); upd[k] = v;
   }
+  if (upd.ai_provider_zdr_confirmed === true && !String(upd.ai_provider_terms_reference ?? old.ai_provider_terms_reference ?? "").trim())
+    throw badRequest("Record the reference of the paid Google account terms (no training, no retention) before allowing photo mode.");
   if (upd.ai_cross_border_enabled === true && !String(upd.ai_cross_border_instrument ?? old.ai_cross_border_instrument ?? "").trim())
     throw badRequest("Record the binding instrument adopted with the AI provider (PDPA s.26(2)) before turning on AI reading abroad.");
   // a changed notice is a new version: patients must be shown it again (Schedule V item 2)
@@ -217,6 +220,22 @@ privacyRouter.post("/retention/run", M, h(async (req, res) => {
   res.json({ customers_anonymised: customers, ocr_files_removed: await purgeOcrImages(), audit_rows_removed: await purgeAuditLog() });
 }));
 
+// ── AI data flow audit: every request sent to an outside AI service, hash-chained ──
+privacyRouter.get("/ai-ledger", M, h(async (req, res) => {
+  const take = Math.min(Math.max(Number(req.query.take ?? 200) || 200, 1), 1000);
+  const mode = typeof req.query.mode === "string" ? req.query.mode : null;
+  const q = db("ai_transmissions").orderBy("id", "desc").limit(take);
+  if (mode) q.where({ mode });
+  const totals = await db("ai_transmissions").select("mode").count({ n: "*" }).groupBy("mode");
+  res.json({ rows: await q, totals: Object.fromEntries(totals.map((t: any) => [t.mode, Number(t.n)])) });
+}));
+privacyRouter.get("/ai-ledger/verify", M, h(async (req, res) => {
+  const v = await verifyLedger();
+  // anchor: the verified head hash goes into the audit log, so cutting entries off the end is detectable later
+  await db("audit_logs").insert({ user_id: uid(req), action: "VERIFY AI ledger", entity_type: "ai_transmissions", entity_id: null, new_value: JSON.stringify({ ok: v.ok, checked: v.checked, head: v.head }), created_at: new Date() }).catch(() => {});
+  res.json(v);
+}));
+
 // ── live compliance check, section by section ──
 type Check = { section: string; title: string; status: "pass" | "warn" | "fail" | "org"; detail: string };
 privacyRouter.get("/compliance", M, h(async (_req, res) => {
@@ -249,6 +268,8 @@ privacyRouter.get("/compliance", M, h(async (_req, res) => {
   void childNoGuardian;
   const lateBreaches = await count(db("data_breaches").whereIn("severity", ["High", "Medium"]).where((w) =>
     w.whereRaw("authority_notified_at > detected_at + interval '72 hours'").orWhere((x) => x.whereNull("authority_notified_at").where("detected_at", "<", new Date(Date.now() - 72 * 3_600_000)))));
+  const ledger = await verifyLedger();
+  const photoNoTerms = await count(db("ai_transmissions").where({ mode: "photo" }).where((w) => w.whereNull("legal_basis").orWhere("legal_basis", "not like", "%provider terms%")));
   const ret = await retentionDue();
   const aiOn = !!(config.ocr.geminiKey || config.ocr.anthropicKey);
   const c: Check[] = [];
@@ -287,6 +308,8 @@ privacyRouter.get("/compliance", M, h(async (_req, res) => {
   add("s.11 (staff)", "Staff privacy notice and confidentiality declaration", activeUsers > 0 && trainedUsers >= activeUsers ? true : "warn", "Each staff member is asked at sign-in to read the staff privacy notice and sign the confidentiality declaration (renewed yearly).");
   add("s.25", "Risk mitigation before processing", dpiaApproved > 0 ? true : "warn", "Mitigations are recorded in the DPIA.");
   add("s.26", "Cross-border data flow (AI reading)", !aiOn ? true : s.ai_cross_border_enabled && String(s.ai_cross_border_instrument ?? "").trim() ? true : "warn", !aiOn ? "No AI provider is configured: no personal data leaves Sri Lanka." : s.ai_cross_border_enabled ? `Allowed under the recorded instrument: ${s.ai_cross_border_instrument}` : "AI provider configured, but prescription reading abroad is blocked unless the patient explicitly consents for that scan (s.26(3)(a)). Record the binding instrument to allow it generally.");
+  add("s.10 / s.26", "AI requests recorded in a tamper-evident ledger", ledger.ok, ledger.ok ? `${ledger.checked} request(s) to outside AI services recorded; the hash chain verifies (no entry changed or removed).` : `Ledger check failed at entry #${ledger.broken_at}: ${ledger.reason}`);
+  add("s.26", "Private mode: no photo or identity sent by default", photoNoTerms === 0, photoNoTerms ? `${photoNoTerms} photo-mode request(s) without recorded provider terms.` : "Prescriptions are read on our server; only de-identified text is sent. Photo mode needs the paid no-retention terms, pharmacist approval and a s.26 basis.");
   add("s.27 / Part IV", "Solicited (marketing) messages", true, "The system sends no marketing messages. Marketing consent is recorded per patient for future use.");
   add("Sch. II(a)", "Children's data (under 16)", kidsNoGuardian === 0, `${kids.length} patient(s) under 16; ${kidsNoGuardian} without parent/guardian details.`);
   add("Sch. III", "Consent can be demonstrated", true, "Every consent and withdrawal is stored with date, method, notice version and the staff member who recorded it.");
