@@ -1,4 +1,8 @@
 import { useEffect, useState } from "react";
+import api from "../../services/api";
+import { apiError } from "../../utils/errors";
+import { useAuthStore } from "../../store/authStore";
+import { normalizeRole } from "../../utils/roles";
 import { customerService } from "../../services/customer.service";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
@@ -26,7 +30,15 @@ const emptyForm: CustomerCreate = {
   gender: undefined,
   discount_rate: 0,
   clinical_remarks: "",
+  privacy_notice_given: false,
+  marketing_consent: false,
+  guardian_name: "",
+  guardian_relationship: "",
+  guardian_contact: "",
+  guardian_consent: false,
 };
+/** PDPA s.56: a child is below 16. */
+const under16 = (dob?: string | null) => !!dob && (Date.now() - new Date(dob).getTime()) / (365.25 * 86400000) < 16;
 
 // ── component ─────────────────────────────────────────────────────────────────
 
@@ -41,6 +53,11 @@ export function CustomersPage() {
   const [editTarget, setEditTarget] = useState<Customer | null>(null);
   const [form, setForm] = useState<CustomerCreate>(emptyForm);
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState<{ version: number; lines: { item: string; text: string }[] } | null>(null);
+  const [showNotice, setShowNotice] = useState(false);
+  const role = normalizeRole(useAuthStore((st) => st.user?.user_type));
+  const manager = role === "pharmacymanager" || role === "systemadministrator";
 
   // View detail / history modal
   const [detailCustomer, setDetailCustomer] = useState<Customer | null>(null);
@@ -48,7 +65,7 @@ export function CustomersPage() {
   const [loadingInvoices, setLoadingInvoices] = useState(false);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
 
-  useEffect(() => { loadAll(); }, []);
+  useEffect(() => { loadAll(); api.get("/privacy/notice").then((r) => setNotice(r.data)).catch(() => {}); }, []);
 
   async function loadAll() {
     setLoading(true);
@@ -67,6 +84,7 @@ export function CustomersPage() {
   function openNew() {
     setEditTarget(null);
     setForm(emptyForm);
+    setFormError("");
     setModalOpen(true);
   }
 
@@ -81,11 +99,22 @@ export function CustomersPage() {
       gender: c.gender ?? undefined,
       discount_rate: c.discount_rate,
       clinical_remarks: c.clinical_remarks ?? "",
+      privacy_notice_given: false,
+      marketing_consent: !!c.marketing_consent,
+      guardian_name: c.guardian_name ?? "",
+      guardian_relationship: c.guardian_relationship ?? "",
+      guardian_contact: c.guardian_contact ?? "",
+      guardian_consent: false,
     });
+    setFormError("");
     setModalOpen(true);
   }
 
+  const noticeNeeded = !editTarget || !editTarget.privacy_notice_given_at || (notice && (editTarget.privacy_notice_version ?? 0) < notice.version);
   async function handleSave() {
+    setFormError("");
+    if (!editTarget && !form.privacy_notice_given) { setFormError("Give the patient the privacy notice and tick the box (PDPA Schedule V)."); return; }
+    if (under16(form.dob) && !form.guardian_name?.trim()) { setFormError("This patient is under 16: enter the parent's or guardian's details."); return; }
     setSaving(true);
     try {
       const payload: CustomerCreate = {
@@ -103,7 +132,21 @@ export function CustomersPage() {
         setCustomers((prev) => [created, ...prev]);
       }
       setModalOpen(false);
-    } finally { setSaving(false); }
+    } catch (e) { setFormError(apiError(e)); } finally { setSaving(false); }
+  }
+
+  // ── PDPA actions (managers) ──
+  async function exportData(c: Customer) {
+    const r = await api.get(`/privacy/customers/${c.id}/export`);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(r.data, null, 2)], { type: "application/json" }));
+    a.download = `personal-data-customer-${c.id}.json`; a.click();
+  }
+  async function anonymise(c: Customer) {
+    const reason = window.prompt(`Anonymise ${c.name}? Their identity is removed and prescription scans are shredded. This cannot be undone.\n\nReason (e.g. erasure request reference):`);
+    if (!reason?.trim()) return;
+    try { await api.post(`/privacy/customers/${c.id}/anonymise`, { reason }); setDetailModalOpen(false); loadAll(); }
+    catch (e) { window.alert(apiError(e)); }
   }
 
   // ── toggle active ──────────────────────────────────────────────────────────
@@ -261,6 +304,14 @@ export function CustomersPage() {
             <Input label="Address" value={form.address ?? ""} onChange={(e) => f("address", e.target.value)} />
           </div>
 
+          {under16(form.dob) && (<>
+            <div className={styles.fullWidth} style={{ fontWeight: 600 }}>Parent / guardian (patient is under 16 · PDPA Schedule II(a))</div>
+            <Input label="Parent / guardian name *" value={form.guardian_name ?? ""} onChange={(e) => f("guardian_name", e.target.value)} />
+            <Input label="Relationship" value={form.guardian_relationship ?? ""} onChange={(e) => f("guardian_relationship", e.target.value)} />
+            <Input label="Guardian contact" value={form.guardian_contact ?? ""} onChange={(e) => f("guardian_contact", e.target.value)} />
+            <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={!!form.guardian_consent} onChange={(e) => f("guardian_consent", e.target.checked)} /> Parent/guardian agreed on the child's behalf</label>
+          </>)}
+
           <div className={styles.fullWidth}>
             <label className={styles.fieldLabel}>Clinical Remarks / Allergy Notes</label>
             <textarea
@@ -271,7 +322,25 @@ export function CustomersPage() {
               onChange={(e) => f("clinical_remarks", e.target.value)}
             />
           </div>
+
+          <div className={styles.fullWidth} style={{ borderTop: "1px solid var(--color-border)", paddingTop: 10 }}>
+            {noticeNeeded && (
+              <label style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+                <input type="checkbox" checked={!!form.privacy_notice_given} onChange={(e) => f("privacy_notice_given", e.target.checked)} />
+                <span>The patient was given the privacy notice{notice ? ` (v${notice.version})` : ""} {!editTarget && "*"} · <a href="#" onClick={(e) => { e.preventDefault(); setShowNotice(true); }}>show notice</a></span>
+              </label>
+            )}
+            <label style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 6 }}>
+              <input type="checkbox" checked={!!form.marketing_consent} onChange={(e) => f("marketing_consent", e.target.checked)} />
+              <span>Patient agrees to receive offers and reminders (optional; can be withdrawn any time)</span>
+            </label>
+          </div>
+          {formError && <div className={styles.fullWidth} style={{ color: "var(--color-danger)" }}>{formError}</div>}
         </div>
+      </Modal>
+
+      <Modal open={showNotice} onClose={() => setShowNotice(false)} title={`Privacy notice v${notice?.version ?? ""}`} size="lg">
+        {notice?.lines.map((l) => <div key={l.item} style={{ margin: "8px 0" }}><b>{l.item}</b><div>{l.text}</div></div>)}
       </Modal>
 
       {/* ══ Detail / History Modal ══════════════════════════════════════════════ */}
@@ -282,6 +351,8 @@ export function CustomersPage() {
           title="Patient Details"
           size="lg"
           footer={<>
+            {manager && !detailCustomer.anonymised_at && <Button variant="secondary" onClick={() => exportData(detailCustomer)}>Export personal data</Button>}
+            {manager && !detailCustomer.anonymised_at && <Button variant="danger" onClick={() => anonymise(detailCustomer)}>Anonymise</Button>}
             <Button variant="secondary" onClick={() => { setDetailModalOpen(false); openEdit(detailCustomer); }}>Edit</Button>
             <Button onClick={() => setDetailModalOpen(false)}>Close</Button>
           </>}

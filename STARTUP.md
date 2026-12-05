@@ -37,7 +37,9 @@ sudo cp .env.example .env && sudo nano .env      # fill in every value
 sudo chown -R root:altusvera /opt/altusvera && sudo chmod 640 /opt/altusvera/backend/.env
 ```
 
-In `.env`: `NODE_ENV=production`, `TRUST_PROXY=1`, `ALLOWED_ORIGINS` = your real HTTPS origins, a fresh random `JWT_SECRET`.
+In `.env`: `NODE_ENV=production`, `TRUST_PROXY=1`, `ALLOWED_ORIGINS` = your real HTTPS origins, a fresh random `JWT_SECRET`, and `FILE_ENCRYPTION_KEY` (required: patient files and backups are encrypted with it). **Keep a copy of `FILE_ENCRYPTION_KEY` somewhere safe off the server**: without it, encrypted scans and backups cannot be read. Encrypt files uploaded before the key existed with `npx tsx scripts/encrypt-existing-files.ts`. To restore an encrypted backup: `npx tsx scripts/decrypt-file.ts backup.dump plain.dump` then `pg_restore`.
+
+Also encrypt the server disk (LUKS) so the database files are protected at rest (PDPA s.10).
 
 `/etc/systemd/system/altusvera-api.service`:
 
@@ -123,6 +125,10 @@ The System & Backup page writes `pg_dump` files to `BACKUP_DIR`. Also schedule a
 ```bash
 echo '0 2 * * * altusvera pg_dump -Fc -d "$DATABASE_URL" -f /var/backups/altusvera/nightly-$(date +\%F).dump' | sudo tee /etc/cron.d/altusvera
 ```
+
+## Data protection (PDPA)
+
+See [docs/PDPA_Compliance_Report.md](docs/PDPA_Compliance_Report.md) and the ERP page **Data Protection (PDPA)**.
 
 ## Security built into the API
 

@@ -42,6 +42,8 @@ export function RxScanModal({ open, freqs, onClose, onApply }: {
   const [files, setFiles] = useState<File[]>([]);
   const [previews, setPreviews] = useState<string[]>([]);
   const [hint, setHint] = useState("");
+  const [abroadOk, setAbroadOk] = useState(false);          // PDPA s.26: under the pharmacy's binding instrument
+  const [consent, setConsent] = useState(false);            // or this patient's explicit consent
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [scan, setScan] = useState<OcrResponse | null>(null);
@@ -55,7 +57,8 @@ export function RxScanModal({ open, freqs, onClose, onApply }: {
   useEffect(() => {
     if (!open) return;
     setFiles([]); setPreviews([]); setHint(""); setErr(""); setScan(null); setRows([]); setShown(0); setZoom(1); setSearch(null);
-    api.get<{ enabled: boolean }>("/prescriptions/ocr/status").then((r) => setEnabled(r.data.enabled)).catch(() => setEnabled(false));
+    setConsent(false);
+    api.get<{ enabled: boolean; cross_border_allowed?: boolean }>("/prescriptions/ocr/status").then((r) => { setEnabled(r.data.enabled); setAbroadOk(!!r.data.cross_border_allowed); }).catch(() => setEnabled(false));
   }, [open]);
 
   // paste a photo straight from WhatsApp Desktop / Web (Ctrl+V)
@@ -84,6 +87,7 @@ export function RxScanModal({ open, freqs, onClose, onApply }: {
       if (again && scan) fd.append("scanId", scan.scan_id);
       else files.forEach((f) => fd.append("files", f));
       if (hint.trim()) fd.append("hint", hint.trim());
+      if (consent) fd.append("cross_border_consent", "true");
       const r = (await api.post<OcrResponse>("/prescriptions/ocr", fd, { timeout: 180000, headers: { "Content-Type": "multipart/form-data" } })).data;
       setScan(r);
       const next: Row[] = r.result.lines.map((l) => ({
@@ -199,6 +203,12 @@ export function RxScanModal({ open, freqs, onClose, onApply }: {
             <textarea className={styles.hint} rows={2} value={hint} onChange={(e) => setHint(e.target.value)}
               placeholder={scan ? "e.g. line 2 is Augmentin 625, not Amoxil" : "e.g. for my mother, 3 days only"} />
           </label>
+          {!abroadOk && !scan && (
+            <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13, marginTop: 8 }}>
+              <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
+              <span>The patient agrees: the photo is sent outside Sri Lanka to our AI service to be read, then deleted after the retention period. (Required by the Personal Data Protection Act, s.26. If they say no, enter the lines by hand.)</span>
+            </label>
+          )}
         </div>
 
         {/* right: lines to check */}

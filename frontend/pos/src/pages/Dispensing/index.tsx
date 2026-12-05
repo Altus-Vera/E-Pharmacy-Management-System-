@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from "react";
+import { emptyPrivacy, PrivacyConsent, privacyProblem, type PrivacyFields } from "../../components/PrivacyConsent";
 import { drugService } from "../../services/drug.service";
 import { customerService } from "../../services/customer.service";
 import { doctorService } from "../../services/doctor.service";
@@ -165,6 +166,7 @@ export function DispensingPage() {
 
   // new patient
   const [np, setNp] = useState({ name: "", contact_number: "", gender: "" as "" | Gender, dob: "", clinical_remarks: "" });
+  const [npPrivacy, setNpPrivacy] = useState<PrivacyFields>(emptyPrivacy);
 
   // lock
   const [locked, setLocked] = useState(false);
@@ -664,6 +666,7 @@ export function DispensingPage() {
         break;
       case "newPatient":
         setNp({ name: "", contact_number: "", gender: "", dob: "", clinical_remarks: "" });
+        setNpPrivacy(emptyPrivacy);
         setModal("newPatient");
         break;
       case "history":
@@ -772,6 +775,8 @@ export function DispensingPage() {
       setModalError("Name and a valid contact number are required.");
       return;
     }
+    const why = privacyProblem(npPrivacy, np.dob);
+    if (why) { setModalError(why); return; }
     setModalBusy(true);
     try {
       const c = await customerService.create({
@@ -780,6 +785,7 @@ export function DispensingPage() {
         gender: np.gender || undefined,
         dob: np.dob || undefined,
         clinical_remarks: np.clinical_remarks.trim() || undefined,
+        ...npPrivacy,
       });
       setCustomer(c);
       notify(`Patient ${c.name} registered and linked`);
@@ -1517,6 +1523,7 @@ export function DispensingPage() {
           </label>
           <label>Date of birth<input className={styles.modalSearchInput} type="date" value={np.dob} onChange={(e) => setNp({ ...np, dob: e.target.value })} /></label>
           <label className={styles.formWide}>Allergies / clinical remarks<input className={styles.modalSearchInput} placeholder="e.g. Penicillin allergy" value={np.clinical_remarks} onChange={(e) => setNp({ ...np, clinical_remarks: e.target.value })} /></label>
+          <PrivacyConsent value={npPrivacy} onChange={setNpPrivacy} dob={np.dob} />
         </div>
         {modalError && <div className={styles.modalErr}>{modalError}</div>}
       </Modal>

@@ -21,6 +21,8 @@ const schema = z.object({
   GEMINI_FALLBACK_MODEL: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
   LOG_LEVEL: z.string().default("info"),
+  // AES-256 key (base64, 32 bytes) for patient files and backups at rest (PDPA s.10). Required in production.
+  FILE_ENCRYPTION_KEY: z.string().optional().refine((v) => !v || Buffer.from(v, "base64").length === 32, "FILE_ENCRYPTION_KEY must be 32 bytes, base64-encoded"),
 });
 
 const parsed = schema.safeParse(process.env);
@@ -30,6 +32,10 @@ if (!parsed.success) {
   process.exit(1);
 }
 const env = parsed.data;
+if (env.NODE_ENV === "production" && !env.FILE_ENCRYPTION_KEY) {
+  console.error("Invalid configuration: FILE_ENCRYPTION_KEY is required in production (patient files must be encrypted at rest).");
+  process.exit(1);
+}
 
 export const config = {
   env: env.NODE_ENV,
@@ -52,4 +58,5 @@ export const config = {
     anthropicKey: env.ANTHROPIC_API_KEY || undefined,
   },
   logLevel: env.LOG_LEVEL,
+  fileKey: env.FILE_ENCRYPTION_KEY ? Buffer.from(env.FILE_ENCRYPTION_KEY, "base64") : null,
 };

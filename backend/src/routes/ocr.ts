@@ -3,8 +3,9 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config.js";
 import { G, requireRoles } from "../lib/auth.js";
-import { badRequest, body, h, notFound, qInt, str } from "../lib/http.js";
-import { ensureDir, exists, extFor, sniff, typeForExt, upload } from "../lib/files.js";
+import { badRequest, body, h, notFound, bool, qInt, str } from "../lib/http.js";
+import { ensureDir, exists, extFor, readProtected, sniff, typeForExt, upload, writeProtected } from "../lib/files.js";
+import { getSettings, logAccess, readJsonProtected } from "../lib/privacy.js";
 import { logger } from "../lib/logger.js";
 import { enabled, model, OcrReadError, OcrServiceError, provider, type Image } from "../ocr/vision.js";
 import { readInvoice, readPrescription } from "../ocr/readers.js";
@@ -30,7 +31,7 @@ const listScanFiles = async (dir: string, id: string) =>
 // ── prescription photos (Drop & Pick) ──
 export const rxOcrRouter = Router();
 rxOcrRouter.use(requireRoles(G.Pos));
-rxOcrRouter.get("/status", (_req, res) => res.json(status()));
+rxOcrRouter.get("/status", h(async (_req, res) => { const st = await getSettings(); res.json({ ...status(), cross_border_allowed: !!(st.ai_cross_border_enabled && String(st.ai_cross_border_instrument ?? "").trim()) }); }));
 
 /** Upload 1–4 photos (prescription + any description photo). Optional hint = the WhatsApp message text. scan_id re-reads an earlier scan. */
 rxOcrRouter.post("/", upload(5_000_000).array("files", 4), h(async (req: Request, res: Response) => {
@@ -38,22 +39,29 @@ rxOcrRouter.post("/", upload(5_000_000).array("files", 4), h(async (req: Request
   await ensureDir(rxDir());
   const b = body(req), files = (req.files as Express.Multer.File[] | undefined) ?? [];
   const hint = str(b, "hint");
+  // PDPA s.26 (as amended): a prescription photo is health data and the AI provider is outside Sri Lanka.
+  // Allowed only under a recorded binding instrument (s.26(2)), or with this patient's explicit, informed consent (s.26(3)(a)).
+  const s = await getSettings();
+  const consent = bool(b, "cross_border_consent") === true;
+  const basis = s.ai_cross_border_enabled && String(s.ai_cross_border_instrument ?? "").trim() ? `s.26(2) instrument: ${s.ai_cross_border_instrument}` : consent ? "s.26(3)(a) explicit consent of the patient" : null;
+  if (!basis) return res.status(403).json({ code: "cross_border_consent_required",
+    detail: "AI reading sends the prescription photo outside Sri Lanka. Ask the patient: they must agree after being told the photo is processed abroad by the AI provider. Then tick the consent box and try again." });
   let id = str(b, "scan_id") ? scanKey(str(b, "scan_id")!) : null;
   const images: Image[] = [];
   if (id && files.length === 0) {
     // re-read an earlier scan (e.g. with a corrected hint from the cashier)
-    for (const f of await listScanFiles(rxDir(), id)) images.push({ bytes: await fs.readFile(path.join(rxDir(), f)), type: typeForExt(path.extname(f)) });
+    for (const f of await listScanFiles(rxDir(), id)) images.push({ bytes: await readProtected(path.join(rxDir(), f)), type: typeForExt(path.extname(f)) });
     if (!images.length) return res.status(404).json({ detail: "Scan not found" });
   } else {
     if (files.length === 0 || files.length > 4) throw badRequest("Attach 1 to 4 photos of the prescription.");
     const checked = files.map((f) => { const t = sniff(f.buffer); if (!t || t === "application/pdf") throw badRequest(`${f.originalname}: use a JPG, PNG or WebP photo.`); return { f, t }; });
     id = newKey();
     let i = 0;
-    for (const { f, t } of checked) { images.push({ bytes: f.buffer, type: t }); await fs.writeFile(path.join(rxDir(), `${id}_${i++}${extFor(t)}`), f.buffer); }
+    for (const { f, t } of checked) { images.push({ bytes: f.buffer, type: t }); await writeProtected(path.join(rxDir(), `${id}_${i++}${extFor(t)}`), f.buffer); }
   }
   try {
     const result = await readPrescription(images, hint);
-    await fs.writeFile(path.join(rxDir(), `${id}.read.json`), JSON.stringify({ at: new Date(), user: req.user?.username, hint, result }, null, 2));
+    await writeProtected(path.join(rxDir(), `${id}.read.json`), JSON.stringify({ at: new Date(), user: req.user?.username, hint, cross_border_basis: basis, result }, null, 2));
     const urls = (await listScanFiles(rxDir(), id)).map((f) => `/uploads/rx-ocr/${f}`);
     res.json({ scan_id: id, images: urls, result });
   } catch (e) { sendOcrError(res, e, id); }
@@ -64,7 +72,7 @@ rxOcrRouter.post("/:scanId/confirm", h(async (req, res) => {
   const id = scanKey(req.params.scanId);
   if (!id) throw badRequest("Bad scan id");
   if (!(await exists(path.join(rxDir(), `${id}.read.json`)))) throw notFound("Scan not found");
-  await fs.writeFile(path.join(rxDir(), `${id}.confirmed.json`), JSON.stringify({ at: new Date(), user: req.user?.username, confirmed: req.body ?? {} }, null, 2));
+  await writeProtected(path.join(rxDir(), `${id}.confirmed.json`), JSON.stringify({ at: new Date(), user: req.user?.username, confirmed: req.body ?? {} }, null, 2));
   res.json({ ok: true });
 }));
 
@@ -77,12 +85,12 @@ rxOcrRouter.get("/history", requireRoles(G.Manager), h(async (req, res) => {
   for (const { n } of withTime.sort((a, b) => b.t - a.t).slice(0, take)) {
     const id = n.slice(0, -".read.json".length);
     try {
-      const read = JSON.parse(await fs.readFile(path.join(rxDir(), n), "utf8"));
+      const read = await readJsonProtected(path.join(rxDir(), n));
       const lines: any[] = read.result.lines;
       let kept = null, changed = null, confirmedBy = null, confirmedAt = null;
       const cp = path.join(rxDir(), `${id}.confirmed.json`);
       if (await exists(cp)) {
-        const c = JSON.parse(await fs.readFile(cp, "utf8"));
+        const c = await readJsonProtected(cp);
         confirmedBy = c.user ?? null; confirmedAt = c.at ?? null;
         const cl: any[] = c.confirmed?.lines ?? [];
         kept = cl.length;
@@ -102,8 +110,9 @@ rxOcrRouter.get("/:scanId", requireRoles(G.Manager), h(async (req, res) => {
   if (!id) throw badRequest("Bad scan id");
   const rp = path.join(rxDir(), `${id}.read.json`), cp = path.join(rxDir(), `${id}.confirmed.json`);
   if (!(await exists(rp))) throw notFound("Scan not found");
-  res.json({ scan_id: id, images: (await listScanFiles(rxDir(), id)).length, read: JSON.parse(await fs.readFile(rp, "utf8")),
-    confirmed: (await exists(cp)) ? JSON.parse(await fs.readFile(cp, "utf8")) : null });
+  logAccess(req, "rx_ocr", null, `AI scan ${id}`);
+  res.json({ scan_id: id, images: (await listScanFiles(rxDir(), id)).length, read: await readJsonProtected(rp),
+    confirmed: (await exists(cp)) ? await readJsonProtected(cp) : null });
 }));
 
 /** The photo itself, through the API so it stays behind login. */
@@ -112,7 +121,8 @@ rxOcrRouter.get("/:scanId/image/:n", requireRoles(G.Manager), h(async (req, res)
   if (!id || !Number.isInteger(n) || n < 0) return res.status(400).end();
   const f = (await listScanFiles(rxDir(), id)).find((x) => x.startsWith(`${id}_${n}.`));
   if (!f) return res.status(404).end();
-  res.type(typeForExt(path.extname(f))).sendFile(path.join(rxDir(), f));
+  logAccess(req, "rx_ocr", null, `AI scan ${id} image ${n}`);
+  res.type(typeForExt(path.extname(f))).send(await readProtected(path.join(rxDir(), f)));
 }));
 
 // ── supplier invoices (Auto GRN) ──
@@ -133,10 +143,10 @@ grnOcrRouter.post("/", upload(10_000_000).array("files", 4), h(async (req, res) 
   await ensureDir(grnDir());
   const id = newKey(), images: Image[] = [];
   let i = 0;
-  for (const { f, t } of checked) { images.push({ bytes: f.buffer, type: t }); await fs.writeFile(path.join(grnDir(), `${id}_${i++}${extFor(t)}`), f.buffer); }
+  for (const { f, t } of checked) { images.push({ bytes: f.buffer, type: t }); await writeProtected(path.join(grnDir(), `${id}_${i++}${extFor(t)}`), f.buffer); }
   try {
     const result = await readInvoice(images, str(body(req), "hint"));
-    await fs.writeFile(path.join(grnDir(), `${id}.read.json`), JSON.stringify({ at: new Date(), user: req.user?.username, hint: str(body(req), "hint"), result }, null, 2));
+    await writeProtected(path.join(grnDir(), `${id}.read.json`), JSON.stringify({ at: new Date(), user: req.user?.username, hint: str(body(req), "hint"), result }, null, 2));
     res.json({ scan_id: id, result });
   } catch (e) { sendOcrError(res, e); }
 }));

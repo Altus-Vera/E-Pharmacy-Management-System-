@@ -9,8 +9,9 @@ import { config } from "./config.js";
 import { HttpError } from "./lib/http.js";
 import { logger } from "./lib/logger.js";
 import { audit } from "./lib/audit.js";
-import { requireAuth } from "./lib/auth.js";
-import { exists, safeJoin, typeForExt } from "./lib/files.js";
+import { G, requireAuth, requireRoles } from "./lib/auth.js";
+import { logAccess } from "./lib/privacy.js";
+import { exists, readProtected, safeJoin, typeForExt } from "./lib/files.js";
 import { apiRouter } from "./routes/index.js";
 
 export function createApp() {
@@ -20,7 +21,7 @@ export function createApp() {
   app.set("etag", false);
 
   if (!config.isTest) app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === "/api/health" },
-    serializers: { req: (r) => ({ method: r.method, url: r.url, ip: r.remoteAddress }), res: (r) => ({ status: r.statusCode }) } }));
+    serializers: { req: (r) => ({ method: r.method, url: String(r.url).split("?")[0], ip: r.remoteAddress }), res: (r) => ({ status: r.statusCode }) } }));
 
   // security headers (no technology banner; HSTS only over HTTPS)
   app.use(helmet({
@@ -42,13 +43,14 @@ export function createApp() {
 
   app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
 
-  // uploaded files (prescription scans, AI photos) — signed-in staff only, never outside the folder
-  app.get("/uploads/*", requireAuth, async (req, res) => {
+  // uploaded files (prescription scans, AI photos): health data, so pharmacists/managers only, never outside the folder, every view logged
+  app.get("/uploads/*", requireAuth, requireRoles(G.Pos), async (req, res) => {
     const rel = decodeURIComponent((req.params as Record<string, string>)[0] ?? "");
     const full = safeJoin(config.uploadsDir, rel);
     if (!full) return res.status(400).end();
     if (!(await exists(full))) return res.status(404).end();
-    res.type(typeForExt(path.extname(full))).sendFile(full);
+    logAccess(req, "uploads", null, `file ${rel}`);
+    res.type(typeForExt(path.extname(full))).send(await readProtected(full));
   });
 
   app.use("/api", audit, apiRouter);

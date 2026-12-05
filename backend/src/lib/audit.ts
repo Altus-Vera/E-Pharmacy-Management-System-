@@ -3,6 +3,9 @@ import { db } from "../db/knex.js";
 import { logger } from "./logger.js";
 
 const PASSWORD = /"([a-z_]*password[a-z_]*)"\s*:\s*"(?:[^"\\]|\\.)*"/gi;
+/** Personal / health fields are not copied into the audit log (PDPA s.7 minimisation); the log records that they changed. */
+const PERSONAL = new Set(["name", "contact_number", "email", "address", "dob", "gender", "clinical_remarks", "nic", "guardian_name", "guardian_contact", "guardian_relationship", "subject_name", "subject_contact", "requester_name", "complainant", "contact", "details", "drug_details_text", "note", "notes", "hint", "description"]);
+const maskPersonal = (o: unknown): unknown => Array.isArray(o) ? o.map(maskPersonal) : o && typeof o === "object" ? Object.fromEntries(Object.entries(o as Record<string, unknown>).map(([k, v]) => [k, PERSONAL.has(k) && v !== null && v !== "" ? "[personal data]" : maskPersonal(v)])) : o;
 
 /**
  * Writes an audit_logs row for every successful create/update/delete request
@@ -24,7 +27,7 @@ export function audit(req: Request, res: Response, next: NextFunction) {
     else if (responseBody && typeof responseBody === "object" && Number.isInteger((responseBody as { id?: unknown }).id)) entityId = (responseBody as { id: number }).id;
     let bodyText: string | null = null;
     if (req.body && typeof req.body === "object" && Object.keys(req.body).length) {
-      bodyText = JSON.stringify(req.body).replace(PASSWORD, '"$1":"***"');
+      bodyText = JSON.stringify(maskPersonal(req.body)).replace(PASSWORD, '"$1":"***"');
       if (bodyText.length > 4000) bodyText = bodyText.slice(0, 4000);
     }
     db("audit_logs").insert({

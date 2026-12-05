@@ -29,11 +29,12 @@ reportsRouter.get("/dashboard", h(async (_req, res) => {
 reportsRouter.use(requireRoles(G.Stock));
 
 reportsRouter.get("/sales", h(async (req, res) => {
+  const seesPatients = G.Pos.includes(req.user!.role as never);
   const start = qDate(req.query.from) ?? addDays(new Date(), -30), end = qDate(req.query.to) ?? new Date();
   const inv = await db("invoices").where("created_at", ">=", start).andWhere("created_at", "<=", end).andWhere({ status: "Completed" }).orderBy("created_at", "desc");
-  const cs = byId(await db("customers").whereIn("id", inv.map((i) => i.customer_id).filter(Boolean)));
+  const cs = seesPatients ? byId(await db("customers").whereIn("id", inv.map((i) => i.customer_id).filter(Boolean))) : new Map();
   const items = groupBy(await db("invoice_items").whereIn("invoice_id", inv.map((i) => i.id)), "invoice_id");
-  res.json(inv.map((i) => invoiceOut(i, { customer: cs.get(i.customer_id), items: items.get(i.id) ?? [] })));
+  res.json(inv.map((i) => invoiceOut(seesPatients ? i : { ...i, customer_id: null, doctor_id: null, prescription_id: null }, { customer: cs.get(i.customer_id), items: items.get(i.id) ?? [] })));
 }));
 reportsRouter.get("/stock", h(async (_req, res) => {
   const drugs = await db("drugs").where({ is_active: true }).orderByRaw("lower(brand_name)");

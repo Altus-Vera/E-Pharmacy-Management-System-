@@ -1,18 +1,18 @@
 import { Router } from "express";
-import fs from "node:fs/promises";
 import path from "node:path";
 import { db } from "../db/knex.js";
 import { config } from "../config.js";
 import { G, requireRoles } from "../lib/auth.js";
 import { badRequest, body, bool, date, h, idParam, int, notFound, num, qBool, str } from "../lib/http.js";
 import { byId, customer as customerOut, doctor as doctorOut, E, enumIn, plain, prescription } from "../lib/serialize.js";
-import { ensureDir, extFor, sniff, upload } from "../lib/files.js";
+import { ensureDir, extFor, sniff, upload, writeProtected } from "../lib/files.js";
+import { logAccess } from "../lib/privacy.js";
 import { calculate, type FrequencyCode } from "../domain/dispensing.js";
 import type { Drug } from "../domain/batchStock.js";
 
 export const prescriptionsRouter = Router();
 
-prescriptionsRouter.get("/", h(async (req, res) => {
+prescriptionsRouter.get("/", requireRoles(G.Pos), h(async (req, res) => {
   const q = db("prescriptions");
   const cid = Number(req.query.customerId);
   if (req.query.customerId !== undefined && Number.isInteger(cid)) q.where({ customer_id: cid });
@@ -21,9 +21,10 @@ prescriptionsRouter.get("/", h(async (req, res) => {
   const ds = byId(await db("doctors").whereIn("id", rows.map((r) => r.doctor_id).filter(Boolean)));
   res.json(rows.map((r) => prescription(r, { customer: cs.get(r.customer_id), doctor: ds.get(r.doctor_id) })));
 }));
-prescriptionsRouter.get("/:id", h(async (req, res) => {
+prescriptionsRouter.get("/:id", requireRoles(G.Pos), h(async (req, res) => {
   const p = await db("prescriptions").where({ id: idParam(req) }).first();
   if (!p) throw notFound();
+  logAccess(req, "prescriptions", p.id, `prescription #${p.id}`);
   res.json(prescription(p, { customer: await db("customers").where({ id: p.customer_id }).first(), doctor: p.doctor_id ? await db("doctors").where({ id: p.doctor_id }).first() : null }));
 }));
 prescriptionsRouter.post("/", requireRoles(G.Pos), h(async (req, res) => {
@@ -59,7 +60,7 @@ prescriptionsRouter.post("/:id/scan", requireRoles(G.Pos), upload(10_000_000, 1)
   const dir = path.join(config.uploadsDir, "prescriptions");
   await ensureDir(dir);
   const name = `rx_${id}_${Math.floor(Date.now() / 1000)}${extFor(type)}`;
-  await fs.writeFile(path.join(dir, name), req.file.buffer);
+  await writeProtected(path.join(dir, name), req.file.buffer);
   const [u] = await db("prescriptions").where({ id }).update({ scan_file_path: `prescriptions/${name}`, updated_at: new Date() }).returning("*");
   res.json(prescription(u));
 }));

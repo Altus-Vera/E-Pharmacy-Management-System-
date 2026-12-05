@@ -2,7 +2,7 @@ import request from "supertest";
 import { createApp } from "../src/app.js";
 import { db } from "../src/db/knex.js";
 import { migrateLatest } from "../src/db/migrate.js";
-import { seedIfEmpty } from "../src/db/seed.js";
+import { seedIfEmpty, seedPrivacyDefaults } from "../src/db/seed.js";
 
 if (!/_test(\?|$)/.test(process.env.DATABASE_URL ?? "")) throw new Error("Tests must run against a *_test database.");
 
@@ -17,6 +17,7 @@ export async function resetDb() {
   const t = await db.raw("select tablename from pg_tables where schemaname='public' and tablename not like 'knex_%'");
   await db.raw(`truncate ${t.rows.map((r: { tablename: string }) => `"${r.tablename}"`).join(",")} restart identity cascade`);
   await seedIfEmpty();
+  await seedPrivacyDefaults();
 }
 
 const sessions = new Map<string, string>();

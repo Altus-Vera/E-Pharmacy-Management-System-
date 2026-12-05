@@ -7,7 +7,7 @@ import { db } from "../db/knex.js";
 import { config } from "../config.js";
 import { G, requireRoles } from "../lib/auth.js";
 import { h, HttpError, qDate, qInt } from "../lib/http.js";
-import { ensureDir } from "../lib/files.js";
+import { ensureDir, encryptBuffer } from "../lib/files.js";
 import { logger } from "../lib/logger.js";
 
 const run = promisify(execFile);
@@ -50,7 +50,10 @@ adminRouter.post("/backup", h(async (_req, res) => {
     await fs.rm(full, { force: true });
     throw new HttpError(500, "The backup could not be written. Check PG_DUMP_PATH and BACKUP_DIR on the server.");
   }
-  res.json({ file, database: dbName, created_at: new Date(), message: "Backup written to the server backup folder." });
+  // PDPA s.10: the dump contains every patient record, so it is encrypted at rest (decrypt with scripts/decrypt-file.ts)
+  let encrypted = false;
+  if (config.fileKey) { await fs.writeFile(full, encryptBuffer(await fs.readFile(full)), { mode: 0o600 }); encrypted = true; }
+  res.json({ file, database: dbName, created_at: new Date(), encrypted, message: encrypted ? "Encrypted backup written to the server backup folder." : "Backup written to the server backup folder (NOT encrypted: set FILE_ENCRYPTION_KEY)." });
 }));
 
 adminRouter.get("/backups", h(async (_req, res) => {

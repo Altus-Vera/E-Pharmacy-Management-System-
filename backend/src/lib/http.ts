@@ -63,6 +63,12 @@ export const qBool = (v: unknown) => v === "true" || v === "1" || v === "True";
 
 export const nowUtc = () => new Date();
 /** Today's date in UTC, "YYYY-MM-DD" (stock expiry is compared in UTC, as before). */
+/** Staff password rule (PDPA s.10 access control): 8+ characters with letters and digits. */
+export function passwordProblem(pw: string): string | null {
+  if (pw.length < 8) return "The password must be at least 8 characters.";
+  if (!/[A-Za-z]/.test(pw) || !/\d/.test(pw)) return "The password must contain both letters and numbers.";
+  return null;
+}
 export const todayUtc = () => new Date().toISOString().slice(0, 10);
 export const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86400000);
 export const startOfUtcDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));

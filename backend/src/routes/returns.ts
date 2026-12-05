@@ -8,7 +8,7 @@ import { openFor } from "../domain/shiftTotals.js";
 
 // ── sales returns ──
 export const salesReturnsRouter = Router();
-salesReturnsRouter.get("/", h(async (_req, res) => {
+salesReturnsRouter.get("/", requireRoles(G.Pos), h(async (_req, res) => {
   const rows = await db("sales_returns").orderBy("created_at", "desc");
   const inv = byId(await db("invoices").whereIn("id", rows.map((r) => r.invoice_id)));
   const drugs = byId(await db("drugs").whereIn("id", rows.map((r) => r.drug_id)));

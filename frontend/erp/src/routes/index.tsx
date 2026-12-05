@@ -29,6 +29,7 @@ import { canAccess } from "../utils/roles";
 import { SupplierReturnsPage } from "../pages/SupplierReturns";
 import { AuditLogPage } from "../pages/AuditLog";
 import { SystemPage } from "../pages/System";
+import { DataProtectionPage } from "../pages/DataProtection";
 
 function Guard({ path, children }: { path: string; children: React.ReactNode }) {
   const userType = useAuthStore((s) => s.user?.user_type);
@@ -84,6 +85,7 @@ export function AppRoutes() {
         <Route path="users" element={<Guard path="/users"><UserManagementPage /></Guard>} />
         <Route path="supplier-returns" element={<Guard path="/supplier-returns"><SupplierReturnsPage /></Guard>} />
         <Route path="audit-log" element={<Guard path="/audit-log"><AuditLogPage /></Guard>} />
+        <Route path="data-protection" element={<Guard path="/data-protection"><DataProtectionPage /></Guard>} />
         <Route path="system" element={<Guard path="/system"><SystemPage /></Guard>} />
         <Route path="reports" element={<Guard path="/reports"><ReportsPage /></Guard>} />
       </Route>

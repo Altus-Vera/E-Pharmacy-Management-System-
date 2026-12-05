@@ -34,6 +34,7 @@ const navItems = [
   { to: "/users", label: "User Management", icon: "👤" },
   { to: "/reports", label: "Reports", icon: "📊" },
   { to: "/audit-log", label: "Audit Log", icon: "🛡" },
+  { to: "/data-protection", label: "Data Protection (PDPA)", icon: "🔒" },
   { to: "/system", label: "System & Backup", icon: "⚙" },
 ];
 

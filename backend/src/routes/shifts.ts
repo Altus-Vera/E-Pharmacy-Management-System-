@@ -1,11 +1,11 @@
 import { Router, type Request } from "express";
-import fs from "node:fs/promises";
 import path from "node:path";
 import { db, type Tx } from "../db/knex.js";
 import { config } from "../config.js";
 import { G, isManager, requireRoles } from "../lib/auth.js";
 import { badRequest, body, conflict, forbidden, h, idParam, int, notFound, num, qDate, str, uid } from "../lib/http.js";
-import { ensureDir, exists, sniff, upload } from "../lib/files.js";
+import { ensureDir, exists, sniff, upload, readProtected, writeProtected } from "../lib/files.js";
+import { logAccess } from "../lib/privacy.js";
 import { compute, fromFrozen, frozenColumns, openFor, topItems } from "../domain/shiftTotals.js";
 
 // ── POS shifts ──
@@ -115,7 +115,7 @@ billRxRouter.post("/invoices/:invoiceId/rx-copy", requireRoles(G.Pos), upload(8_
   const pages = files.map((f) => { const t = sniff(f.buffer); if (!t || !RX_TYPES[t]) throw badRequest(`${f.originalname}: use a JPG, PNG or WebP photo, or a PDF.`); return { buf: f.buffer, ext: RX_TYPES[t] }; });
   await ensureDir(rxDir());
   const saved: string[] = [];
-  for (const p of pages) { const name = `${crypto.randomUUID().replace(/-/g, "")}${p.ext}`; await fs.writeFile(path.join(rxDir(), name), p.buf); saved.push(name); }
+  for (const p of pages) { const name = `${crypto.randomUUID().replace(/-/g, "")}${p.ext}`; await writeProtected(path.join(rxDir(), name), p.buf); saved.push(name); }
   const note = str(body(req), "note")?.trim() || null;
   const existing = await db("bill_prescriptions").where({ invoice_id: invoiceId }).first();
   if (existing) {
@@ -164,7 +164,8 @@ billRxRouter.get("/bill-rx/:id/files/:n", requireRoles(G.Pos), h(async (req, res
   const full = path.join(rxDir(), path.basename(files[n]));
   if (!(await exists(full))) throw notFound();
   const type = Object.entries(RX_TYPES).find(([, e]) => full.toLowerCase().endsWith(e))?.[0] ?? "application/octet-stream";
-  res.type(type).sendFile(full);
+  logAccess(req, "bill_prescriptions", b.id, `bill prescription copy #${b.id} page ${n}`);
+  res.type(type).send(await readProtected(full));
 }));
 
 export { int };

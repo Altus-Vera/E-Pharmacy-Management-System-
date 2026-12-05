@@ -27,7 +27,7 @@ export async function loadInvoices(tx: Tx, rows: any[], full = false) {
     prescription: rxs.get(r.prescription_id) ?? null, items: itemsBy.get(r.id) ?? [], itemDrugs: drugs }));
 }
 
-invoicesRouter.get("/", h(async (req, res) => {
+invoicesRouter.get("/", requireRoles(G.Pos), h(async (req, res) => {
   const q = db("invoices");
   const cid = Number(req.query.customerId);
   if (req.query.customerId !== undefined && Number.isInteger(cid)) q.where({ customer_id: cid });
@@ -38,7 +38,7 @@ invoicesRouter.get("/", h(async (req, res) => {
   res.json(await loadInvoices(db, await q.orderBy("created_at", "desc")));
 }));
 
-invoicesRouter.get("/:id", h(async (req, res) => {
+invoicesRouter.get("/:id", requireRoles(G.Pos), h(async (req, res) => {
   const inv = await db("invoices").where({ id: idParam(req) }).first();
   if (!inv) throw notFound();
   res.json((await loadInvoices(db, [inv], true))[0]);

@@ -10,7 +10,9 @@ const tmp = path.join(os.tmpdir(), "altusvera-test-files");
 
 export default defineConfig({
   test: {
-    env: { NODE_ENV: "test", DATABASE_URL: testDb, UPLOADS_DIR: path.join(tmp, "uploads"), PRIVATE_UPLOADS_DIR: path.join(tmp, "private"), BACKUP_DIR: path.join(tmp, "backups") },
+    env: { NODE_ENV: "test", DATABASE_URL: testDb, UPLOADS_DIR: path.join(tmp, "uploads"), PRIVATE_UPLOADS_DIR: path.join(tmp, "private"), BACKUP_DIR: path.join(tmp, "backups"),
+      // test-only key (random per run) so file encryption is exercised
+      FILE_ENCRYPTION_KEY: Buffer.from(Array.from({ length: 32 }, () => Math.floor(Math.random() * 256))).toString("base64") },
     fileParallelism: false,
     testTimeout: 30000,
     hookTimeout: 60000,

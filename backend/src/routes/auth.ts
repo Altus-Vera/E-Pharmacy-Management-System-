@@ -4,7 +4,7 @@ import rateLimit from "express-rate-limit";
 import { db } from "../db/knex.js";
 import { config } from "../config.js";
 import { G, isAdmin, R, requireAuth, requireRoles, signToken } from "../lib/auth.js";
-import { badRequest, body, bool, forbidden, h, idParam, notFound, str, uid } from "../lib/http.js";
+import { badRequest, body, bool, forbidden, h, idParam, notFound, str, uid, passwordProblem } from "../lib/http.js";
 import { E, enumIn, user as userOut } from "../lib/serialize.js";
 
 export const authRouter = Router();
@@ -44,7 +44,7 @@ authRouter.post("/change-password", requireAuth, h(async (req, res) => {
   if (!u) throw notFound();
   if (!(await bcrypt.compare(str(b, "current_password") ?? "", u.hashed_password))) throw badRequest("Current password is incorrect");
   const np = str(b, "new_password") ?? "";
-  if (np.length < 6) throw badRequest("The new password must be at least 6 characters.");
+  { const why = passwordProblem(np); if (why) throw badRequest(why); }
   await db("users").where({ id: u.id }).update({ hashed_password: await bcrypt.hash(np, HASH_ROUNDS), updated_at: new Date() });
   res.json({ message: "Password changed successfully" });
 }));
@@ -67,6 +67,7 @@ usersRouter.post("/", h(async (req, res) => {
   if (userType === R.Admin && !isAdmin(req)) throw forbidden("Only a System Administrator can create administrator accounts.");
   const username = (str(b, "username") ?? "").trim(), password = str(b, "password") ?? "";
   if (!username || !password) throw badRequest("Username and password are required.");
+  { const why = passwordProblem(password); if (why) throw badRequest(why); }
   if (await db("users").where({ username }).first()) throw badRequest("Username already exists");
   const nic = (str(b, "nic") ?? "").trim();
   if (nic && (await db("users").where({ nic }).first())) throw badRequest("A user with this NIC already exists");
@@ -90,6 +91,7 @@ usersRouter.patch("/:id", h(async (req, res) => {
   if (str(b, "contact_number") !== null) upd.contact_number = str(b, "contact_number");
   if (str(b, "address") !== null) upd.address = str(b, "address");
   if (bool(b, "is_active") !== null) upd.is_active = bool(b, "is_active");
+  if (str(b, "password") !== null) { const why = passwordProblem(str(b, "password")!); if (why) throw badRequest(why); }
   if (str(b, "password") !== null) upd.hashed_password = await bcrypt.hash(str(b, "password")!, HASH_ROUNDS);
   const [out] = await db("users").where({ id }).update(upd).returning("*");
   res.json(userOut(out));

@@ -49,7 +49,7 @@ describe("AI scanning", () => {
     ok(await as(await login("stockmgr", "Stock@123")).get("/api/grn/ocr/status"));
   });
   it("rejects a non-image before calling the AI", async () => {
-    expect((await cashier.upload("/api/prescriptions/ocr").attach("files", Buffer.from("hello"), "x.jpg")).status).toBe(400);
+    expect((await cashier.upload("/api/prescriptions/ocr").field("cross_border_consent", "true").attach("files", Buffer.from("hello"), "x.jpg")).status).toBe(400);
   });
 });
 

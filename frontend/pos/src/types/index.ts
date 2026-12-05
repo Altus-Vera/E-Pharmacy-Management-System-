@@ -58,6 +58,15 @@ export interface Customer {
   is_active: boolean;
   created_at: string;
   updated_at: string;
+  // PDPA
+  privacy_notice_given_at?: string | null;
+  privacy_notice_version?: number | null;
+  marketing_consent?: boolean;
+  guardian_name?: string | null;
+  guardian_relationship?: string | null;
+  guardian_contact?: string | null;
+  anonymised_at?: string | null;
+  processing_restricted_at?: string | null;
 }
 
 export interface CustomerCreate {
@@ -69,6 +78,13 @@ export interface CustomerCreate {
   gender?: Gender;
   discount_rate?: number;
   clinical_remarks?: string;
+  // PDPA: Schedule V notice, Schedule III consent, Schedule II(a) children
+  privacy_notice_given?: boolean;
+  marketing_consent?: boolean;
+  guardian_name?: string;
+  guardian_relationship?: string;
+  guardian_contact?: string;
+  guardian_consent?: boolean;
 }
 
 // ─── Doctor ───────────────────────────────────────────────────────────────────

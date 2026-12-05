@@ -12,6 +12,7 @@ import { dispenseRouter, frequencyRouter, prescriptionsRouter } from "./prescrip
 import { reportsRouter } from "./reports.js";
 import { billRxRouter, shiftsRouter } from "./shifts.js";
 import { grnOcrRouter, rxOcrRouter } from "./ocr.js";
+import { privacyRouter } from "./privacy.js";
 
 /** All API routes. Everything except login/logout requires a signed-in user; role checks sit on each route. */
 export const apiRouter = Router();
@@ -47,3 +48,4 @@ apiRouter.use("/frequency-codes", frequencyRouter);
 apiRouter.use("/dispense", dispenseRouter);
 apiRouter.use("/reports", reportsRouter);
 apiRouter.use("/shifts", shiftsRouter);
+apiRouter.use("/privacy", privacyRouter);
