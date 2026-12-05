@@ -178,7 +178,9 @@ export function startRetentionJobs() {
   const run = async () => {
     try {
       const a = await purgeOcrImages(), b = await purgeAuditLog();
-      if (a || b) logger.info({ ocr_files: a, audit_rows: b }, "Retention clean-up done");
+      const { purgeWhatsapp } = await import("./whatsapp.js");
+      const c = await purgeWhatsapp(Number((await getSettings()).ocr_image_retention_days ?? 90));
+      if (a || b || c) logger.info({ ocr_files: a, audit_rows: b, whatsapp_items: c }, "Retention clean-up done");
     } catch (e) { logger.warn({ err: (e as Error).message }, "Retention clean-up failed"); }
   };
   setTimeout(run, 60_000).unref();

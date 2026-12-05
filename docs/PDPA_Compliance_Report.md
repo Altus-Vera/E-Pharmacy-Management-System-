@@ -176,6 +176,14 @@ Legend: **System** = implemented in the software. **Org** = an organisational du
 
 **What cannot be proven from our side:** what the AI provider does with what it receives. In private mode it receives no personal data. For photo mode, keep the provider's terms and certificates on file. Running a vision model on the pharmacy's own server is the remaining step to keep handwriting in-house too.
 
+## WhatsApp prescription intake
+
+- **Lawful basis and records:** recorded as processing activity "WhatsApp prescription intake" (Sch. II(g)); Meta is listed as processor and cross-border recipient (s.21, s.26).
+- **Notice at collection (s.11, Sch. V):** every new prescription gets an automatic reply with a short notice; replying PRIVACY sends the full notice.
+- **Withdrawal and erasure (s.14, s.16):** replying STOP shreds the sender's photos and removes their messages straight away, and this is written to the audit log.
+- **Security (s.10):** signed webhook (HMAC-SHA256 with the app secret); Meta hosts only on an allow-list; photos encrypted at rest; inbox for pharmacists only; every photo view logged.
+- **Retention (s.9):** photos and messages are deleted after the AI-photo retention period.
+
 ## What the pharmacy must still do (organisational)
 
 1. Appoint a **DPO** (it can be outsourced). Enter their details in **Settings & DPO** and send them to the DPA (s.20(4)).

@@ -9,6 +9,7 @@ import api from "../../services/api";
 import { useCartStore, sellableQty, sellableBatches, unitsPer, defaultUnit, allowedUnits, unitLabel, unitChoice, baseUnit, priceFor } from "../../store/cartStore";
 import { DaysCalcModal, BillQuoteModal, SellTag } from "./DaysCalculator";
 import { RxScanModal } from "./RxScan";
+import { WhatsAppInboxModal, itemFiles, useWhatsAppCount, type InboxItem } from "./WhatsAppInbox";
 import { RxCopyModal, RxQueueModal, uploadRxCopy } from "./RxCopy";
 import { ItemSearchModal, type PickOptions } from "./ItemSearch";
 import { useAuthStore } from "../../store/authStore";
@@ -128,6 +129,19 @@ export function DispensingPage() {
   const [calcFor, setCalcFor] = useState<{ drug: Drug; initial?: { dose?: number; frequency_code?: string; days?: number } } | null>(null);
   const [quoteOpen, setQuoteOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
+  // WhatsApp prescription inbox
+  const waCount = useWhatsAppCount();
+  const [waOpen, setWaOpen] = useState(false);
+  const [waItem, setWaItem] = useState<InboxItem | null>(null);
+  const [scanInit, setScanInit] = useState<{ files: File[]; hint: string } | null>(null);
+  async function readWhatsApp(it: InboxItem) {
+    try {
+      const files = await itemFiles(it);
+      if (it.customer_id && customer?.id !== it.customer_id) setCustomer(await customerService.getById(it.customer_id));
+      setScanInit({ files, hint: it.texts.join(" / ") });
+      setWaItem(it); setWaOpen(false); setScanOpen(true);
+    } catch { notify("Could not open the WhatsApp photos. Try again.", "warn"); }
+  }
   // optional paper-prescription copy kept with this bill (daily queue)
   const [rxFiles, setRxFiles] = useState<File[]>([]);
   const [rxNote, setRxNote] = useState("");
@@ -898,6 +912,10 @@ export function DispensingPage() {
 
           {/* Linked context: patient / prescriber / held bills / note */}
           <div className={styles.contextRow}>
+            <button className={`${styles.ctxChip} ${waCount ? styles.ctxChipHeld : ""}`} onClick={() => setWaOpen(true)} title="Prescriptions customers sent on WhatsApp">
+              <span className={styles.ctxLabel}>WhatsApp</span>
+              <span className={styles.ctxValue}>{waCount ? `${waCount} new` : "Inbox"}</span>
+            </button>
             <button className={`${styles.ctxChip} ${customer ? styles.ctxChipOn : ""}`} onClick={() => setModal("customer")}>
               <span className={styles.ctxLabel}>Patient</span>
               <span className={styles.ctxValue}>{customer ? customer.name : "Walk-in"}</span>
@@ -1808,14 +1826,17 @@ export function DispensingPage() {
       <RxCopyModal open={rxCopyOpen} files={rxFiles} note={rxNote} onClose={() => setRxCopyOpen(false)}
         onSave={(f, n) => { setRxFiles(f); setRxNote(n); setRxCopyOpen(false); searchRef.current?.focus(); }} />
       <RxQueueModal open={rxQueueOpen} onClose={() => { setRxQueueOpen(false); searchRef.current?.focus(); }} />
-      <RxScanModal open={scanOpen} freqs={freqs} customerId={customer?.id ?? null} onClose={() => { setScanOpen(false); searchRef.current?.focus(); }}
+      <WhatsAppInboxModal open={waOpen} onClose={() => { setWaOpen(false); searchRef.current?.focus(); }} onRead={(it) => void readWhatsApp(it)} />
+      <RxScanModal open={scanOpen} freqs={freqs} customerId={customer?.id ?? null} initialFiles={scanInit?.files} initialHint={scanInit?.hint}
+        onClose={() => { setScanOpen(false); setScanInit(null); setWaItem(null); searchRef.current?.focus(); }}
         onApply={(lines, meta) => {
           let short = 0;
           for (const { drug, calc, quantity } of lines) {
             if (calc) applyCalc(drug, calc);
             else if (addItem(drug, quantity) < quantity) short++;
           }
-          setScanOpen(false);
+          setScanOpen(false); setScanInit(null);
+          if (waItem) { void api.post(`/whatsapp/inbox/${waItem.id}/status`, { status: "Done" }).catch(() => {}); setWaItem(null); }
           notify(`${lines.length} prescription line${lines.length === 1 ? "" : "s"} added${short ? ` — ${short} short of stock` : ""}${meta.patient ? ` · patient: ${meta.patient}` : ""}`, short ? "warn" : undefined);
           searchRef.current?.focus();
         }} />

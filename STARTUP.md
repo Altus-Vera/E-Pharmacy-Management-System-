@@ -126,6 +126,25 @@ The System & Backup page writes `pg_dump` files to `BACKUP_DIR`. Also schedule a
 echo '0 2 * * * altusvera pg_dump -Fc -d "$DATABASE_URL" -f /var/backups/altusvera/nightly-$(date +\%F).dump' | sudo tee /etc/cron.d/altusvera
 ```
 
+## WhatsApp prescription inbox (Meta Cloud API)
+
+Customers send prescription photos to the pharmacy's WhatsApp Business number; they appear in the POS under the **WhatsApp** chip. Until it is connected, the inbox runs in test mode (**Simulate a message**).
+
+1. In [Meta Business Manager](https://business.facebook.com) verify the business, then in [developers.facebook.com](https://developers.facebook.com) create an app of type **Business** and add the **WhatsApp** product.
+2. Add the pharmacy's phone number (it cannot stay logged into the normal WhatsApp app). Note the **Phone number ID**.
+3. Create a **System User** with a permanent access token that has `whatsapp_business_messaging` and `whatsapp_business_management`.
+4. In the app's **Settings > Basic**, copy the **App secret**. Make up a long random **verify token**.
+5. Put them in `.env`: `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`, and set `WHATSAPP_TEST_MODE=false`. Restart the API.
+6. In the WhatsApp product's **Configuration**, set the callback URL to `https://<your-server>/api/whatsapp/webhook`, enter the same verify token, and subscribe to the **messages** field. The server must be reachable over HTTPS (section 6).
+7. In ERP > Data Protection > Processors, fill in the contract reference for **Meta (WhatsApp Business Platform)** after accepting Meta's data processing terms.
+
+How it behaves:
+- Every webhook is checked against Meta's signature; unsigned calls are refused. Photos are downloaded from Meta only, checked to be images/PDFs, and stored encrypted.
+- Photos and messages from one customer within 10 minutes become one inbox item. Registered patients are linked by phone number.
+- Each new prescription gets one automatic reply with a short privacy notice. **PRIVACY** returns the full notice; **STOP** deletes everything that customer sent.
+- Free-text replies from the POS are allowed within 24 hours of the customer's last message (WhatsApp's rule; later messages need approved templates).
+- Photos and message text are deleted after the AI-photo retention period (Data Protection > Settings).
+
 ## Data protection (PDPA)
 
 See [docs/PDPA_Compliance_Report.md](docs/PDPA_Compliance_Report.md) and the ERP page **Data Protection (PDPA)**.

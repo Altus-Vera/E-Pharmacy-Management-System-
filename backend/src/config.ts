@@ -21,6 +21,13 @@ const schema = z.object({
   GEMINI_FALLBACK_MODEL: z.string().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
   LOG_LEVEL: z.string().default("info"),
+  // WhatsApp Business Platform (Cloud API, Meta). All optional: without them the inbox works in test mode only.
+  WHATSAPP_ACCESS_TOKEN: z.string().optional(),
+  WHATSAPP_PHONE_NUMBER_ID: z.string().optional(),
+  WHATSAPP_APP_SECRET: z.string().optional(),
+  WHATSAPP_VERIFY_TOKEN: z.string().optional(),
+  WHATSAPP_GRAPH_VERSION: z.string().default("v23.0"),
+  WHATSAPP_TEST_MODE: z.enum(["true", "false"]).optional(),
   // AES-256 key (base64, 32 bytes) for patient files and backups at rest (PDPA s.10). Required in production.
   FILE_ENCRYPTION_KEY: z.string().optional().refine((v) => !v || Buffer.from(v, "base64").length === 32, "FILE_ENCRYPTION_KEY must be 32 bytes, base64-encoded"),
 });
@@ -58,5 +65,14 @@ export const config = {
     anthropicKey: env.ANTHROPIC_API_KEY || undefined,
   },
   logLevel: env.LOG_LEVEL,
+  whatsapp: {
+    token: env.WHATSAPP_ACCESS_TOKEN || undefined,
+    phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID || undefined,
+    appSecret: env.WHATSAPP_APP_SECRET || undefined,
+    verifyToken: env.WHATSAPP_VERIFY_TOKEN || undefined,
+    graphVersion: env.WHATSAPP_GRAPH_VERSION,
+    // simulate incoming messages from the POS: on by default outside production
+    testMode: env.WHATSAPP_TEST_MODE ? env.WHATSAPP_TEST_MODE === "true" : env.NODE_ENV !== "production",
+  },
   fileKey: env.FILE_ENCRYPTION_KEY ? Buffer.from(env.FILE_ENCRYPTION_KEY, "base64") : null,
 };

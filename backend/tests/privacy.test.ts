@@ -170,7 +170,7 @@ describe("registers and the compliance check", () => {
     ok(await manager.post("/api/privacy/complaints", { received_on: ymd(new Date()), complainant: "A patient", details: "Called about marketing SMS" }));
     ok(await manager.post("/api/privacy/training", { user_id: 1, topic: "PDPA awareness", completed_on: ymd(new Date()), confidentiality_signed: true }));
     expect(ok(await manager.get("/api/privacy/processors")).length).toBeGreaterThanOrEqual(2);
-    expect(ok(await manager.get("/api/privacy/activities")).length).toBe(6);
+    expect(ok(await manager.get("/api/privacy/activities")).length).toBe(7);
     expect((await manager.post("/api/privacy/breaches", { description: "no date" })).status).toBe(400);
   });
   it("flags what is missing, section by section", async () => {

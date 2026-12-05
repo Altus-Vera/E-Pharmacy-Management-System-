@@ -18,8 +18,34 @@ function matchesFor(l: any, nameKey: string, drugs: CatDrug[], byId: Map<number,
   return { matches, matched: cid !== null && byId.has(cid) ? cid : null };
 }
 
+// ── same medicine, other brand ──
+const SALTS = new Set(["hydrochloride", "hcl", "sodium", "potassium", "maleate", "besylate", "besilate", "mesylate", "mesilate", "succinate", "tartrate",
+  "sulphate", "sulfate", "citrate", "phosphate", "fumarate", "acetate", "bromide", "dihydrate", "monohydrate", "trihydrate", "anhydrous", "calcium", "magnesium"]);
+/** "Rosuvastatin Calcium" -> "rosuvastatin"; combinations stay combinations ("amoxicillin clavulanate" is not "amoxicillin"). */
+export function normGeneric(g: string | null | undefined): string {
+  const words = (g ?? "").toLowerCase().replace(/[^a-z+ ]+/g, " ").split(/[\s+]+/).filter(Boolean);
+  const core = words.filter((w, i) => i === 0 || !SALTS.has(w));
+  return core.sort().join(" ");
+}
+/** "10 mg" / "10mg" / "10.0 MG" -> "10mg" */
+export const normStrength = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/\s+/g, "").replace(/(\d)\.0+(?=[a-z%])/g, "$1");
+const FORM_GROUP: Record<string, string> = { tablet: "oral-solid", tab: "oral-solid", capsule: "oral-solid", cap: "oral-solid" };
+const formKey = (f: string | null | undefined) => { const k = (f ?? "").toLowerCase().trim(); return FORM_GROUP[k] ?? FORM_GROUP[k.replace(/s$/, "")] ?? k; };
+
+/**
+ * Only products that are the SAME medicine as the one written: same generic (salt names ignored), same strength, same form,
+ * and in stock. Nothing else is ever suggested.
+ */
+export function sameMedicine(generic: string | null, strength: string | null, form: string | null, drugs: CatDrug[], excludeId: number | null) {
+  const g = normGeneric(generic), st = normStrength(strength);
+  if (!g || !st) return [];
+  return drugs.filter((d) => d.id !== excludeId && d.quantity > 0 && normGeneric(d.generic_name) === g && normStrength(d.strength) === st
+    && (!form || !d.dosage_form || formKey(form) === formKey(d.dosage_form)))
+    .map((d) => ({ drug_id: d.id, brand_name: d.brand_name, generic_name: d.generic_name, strength: d.strength, dosage_form: d.dosage_form, quantity: d.quantity }));
+}
+
 // ── prescription reader (Drop & Pick) ──
-const rxLine = { raw_text: { type: "string" }, drug_name: 0, strength: 0, form: 0, catalogue_id: 1, alternative_ids: { type: "array", items: { type: "integer" } },
+const rxLine = { raw_text: { type: "string" }, drug_name: 0, generic_name: 0, strength: 0, form: 0, catalogue_id: 1, alternative_ids: { type: "array", items: { type: "integer" } },
   dose: 2, frequency_code: 0, frequency_text: 0, days: 1, quantity: 1, confidence: { type: "string", enum: ["high", "medium", "low"] }, note: 0 };
 const KINDS = ["string", "integer", "number"];
 const build = (fields: Record<string, any>, mk: (t: string) => object) => Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, typeof v === "number" ? mk(KINDS[v]) : v]));
@@ -51,6 +77,7 @@ Extract every medicine line. A wrong medicine is dangerous, so be honest about u
   "medium" when you resolved some handwriting from context; "low" when you are guessing.
 - note is read by a pharmacist: plain words, and never mention catalogue ids or other internal numbers.
 - Never invent a line that is not on the prescription. If a word is unreadable, keep it in raw_text and say so in note.
+- generic_name: the generic (active ingredient) name of the drug as written, e.g. "Ropama" -> "rosuvastatin", "Augmentin" -> "amoxicillin clavulanate". null if unsure.
 - catalogue_id: the id from the store catalogue below that best matches the written drug and strength, or null if none fits.
   alternative_ids: up to 4 other plausible catalogue ids (look-alike names, other strengths) when you are not certain.
   Prefer the written strength; flag a strength mismatch in note.
@@ -73,9 +100,19 @@ ${catalogue}`;
     const { matches, matched } = matchesFor(l, "drug_name", drugs, byId);
     let freq = S(l, "frequency_code")?.toUpperCase() ?? null;
     if (freq && !codesSet.has(freq)) freq = null;
-    return { line_no: i + 1, raw_text: S(l, "raw_text") ?? "", drug_name: S(l, "drug_name"), strength: S(l, "strength"), form: S(l, "form"), dose: D(l, "dose"),
+    const m = matched !== null ? byId.get(matched)! : null;
+    const written = S(l, "drug_name");
+    // the generic of what was written: the model's answer, else the matched product's generic when the brand itself matched
+    const generic = S(l, "generic_name") ?? (m && written && similarity(written, m.brand_name) >= 0.75 ? m.generic_name : null);
+    const strength = S(l, "strength") ?? m?.strength ?? null;
+    const writtenBrandMatched = !!(m && written && similarity(written, m.brand_name) >= 0.75);
+    const sameAsWritten = !!(m && generic && normGeneric(m.generic_name) === normGeneric(generic) && normStrength(m.strength) === normStrength(strength));
+    return { line_no: i + 1, raw_text: S(l, "raw_text") ?? "", drug_name: written, generic_name: generic, strength: S(l, "strength"), form: S(l, "form"), dose: D(l, "dose"),
       frequency_code: freq, frequency_text: S(l, "frequency_text"), days: I(l, "days"), quantity: I(l, "quantity"),
-      confidence: matched === null ? "low" : S(l, "confidence") ?? "low", note: S(l, "note"), matched_drug_id: matched, matches };
+      confidence: matched === null ? "low" : S(l, "confidence") ?? "low", note: S(l, "note"), matched_drug_id: matched, matches,
+      // the written brand is not stocked, but the chosen product is the same medicine from another company
+      brand_substituted: !!(m && !writtenBrandMatched && sameAsWritten),
+      equivalents: sameMedicine(generic, strength, S(l, "form") ?? m?.dosage_form ?? null, drugs, matched) };
   });
   const warnings: string[] = [];
   if (!lines.length) warnings.push("No medicine lines were found. Check the photo is the prescription and is not cropped.");

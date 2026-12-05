@@ -13,6 +13,7 @@ import { reportsRouter } from "./reports.js";
 import { billRxRouter, shiftsRouter } from "./shifts.js";
 import { grnOcrRouter, rxOcrRouter } from "./ocr.js";
 import { privacyRouter } from "./privacy.js";
+import { whatsappRouter } from "./whatsapp.js";
 
 /** All API routes. Everything except login/logout requires a signed-in user; role checks sit on each route. */
 export const apiRouter = Router();
@@ -49,3 +50,4 @@ apiRouter.use("/dispense", dispenseRouter);
 apiRouter.use("/reports", reportsRouter);
 apiRouter.use("/shifts", shiftsRouter);
 apiRouter.use("/privacy", privacyRouter);
+apiRouter.use("/whatsapp", whatsappRouter);

@@ -62,10 +62,12 @@ export function deidentify(input: string, known: Known = {}): Deidentified {
 const DOSE = /\b\d+(?:\.\d+)?\s*(?:mg|mcg|µg|g|ml|iu|units?|%)(?![a-z])/i;
 const DIRECTIONS = /\b(?:od|bd|bid|tds|tid|qds|qid|nocte|norte|mane|sos|prn|stat|hs|ac|pc|daily|tab|tabs|tablet|cap|caps|capsule|syr|syp|syrup|susp|inj|cream|oint|gel|drops?|inhaler|puffs?|sachet)\b/i;
 const SCHEDULE = /\b\d\s*-\s*\d\s*-\s*\d\b|\bx\s*\d|\d\s*\/\s*(?:7|52|12)\b|^\s*r[xw]\b/i;
-function looksClinical(line: string, drug: Set<string>): boolean {
+export function looksClinical(line: string, drug: Set<string>): boolean {
   if (DOSE.test(line) || DIRECTIONS.test(line) || SCHEDULE.test(line)) return true;
   return line.toLowerCase().split(/[^a-z]+/).some((w) => drug.has(w));
 }
+
+export const namesProduct = (line: string, drug: Set<string>) => line.toLowerCase().split(/[^a-z]+/).some((w) => w.length >= 4 && drug.has(w));
 
 /** Last line of defence before sending: true if anything that looks like a direct identifier is still present. */
 export function leftoverIdentifiers(text: string): string[] {

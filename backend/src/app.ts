@@ -13,6 +13,7 @@ import { G, requireAuth, requireRoles } from "./lib/auth.js";
 import { logAccess } from "./lib/privacy.js";
 import { exists, readProtected, safeJoin, typeForExt } from "./lib/files.js";
 import { apiRouter } from "./routes/index.js";
+import { whatsappWebhookRouter } from "./routes/whatsapp.js";
 
 export function createApp() {
   const app = express();
@@ -38,6 +39,8 @@ export function createApp() {
     next();
   });
   app.use(cors({ origin: config.allowedOrigins, credentials: true }));
+  // Meta calls this without a staff login; it checks Meta's signature on the raw body, so it sits before the JSON parser
+  app.use("/api/whatsapp/webhook", whatsappWebhookRouter);
   app.use(express.json({ limit: "1mb" }));
   app.use(cookieParser());
 

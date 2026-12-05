@@ -34,6 +34,20 @@ export async function seedPrivacyDefaults(): Promise<void> {
     { name: "Google (Gemini API)", service: "AI reading of prescription and supplier invoice photos", country: "Outside Sri Lanka (Google data centres)", data_categories: "Prescription photos (health data), supplier invoices", cross_border: true, contract_reference: "Google Cloud / Gemini API terms and Data Processing Addendum - attach the signed reference", safeguards: "Paid API: data not used to train models; encrypted in transit", is_active: true, created_at: n, updated_at: n },
     { name: "Anthropic (Claude API) - optional", service: "Alternative AI reading provider", country: "Outside Sri Lanka", data_categories: "Prescription photos (health data), supplier invoices", cross_border: true, contract_reference: "Anthropic Commercial Terms and Data Processing Addendum - attach the signed reference", safeguards: "API data not used for training; encrypted in transit", is_active: false, created_at: n, updated_at: n },
   ]);
+  // added later: insert only if missing, so existing databases get them too
+  if (!(await db("data_processors").where("name", "like", "Meta%WhatsApp%").first())) await db("data_processors").insert({
+    name: "Meta (WhatsApp Business Platform)", service: "Receiving prescription photos and messages from customers on WhatsApp; sending replies",
+    country: "Outside Sri Lanka (Meta data centres)", data_categories: "Customer phone number, WhatsApp profile name, prescription photos (health data), messages",
+    cross_border: true, contract_reference: "WhatsApp Business Platform terms and Meta Data Processing Terms - attach the accepted reference",
+    safeguards: "Messages end-to-end encrypted to Meta's Cloud API; webhook signed (HMAC-SHA256); photos stored encrypted here; deleted after the retention period or when the customer replies STOP",
+    is_active: true, created_at: n, updated_at: n });
+  if (!(await db("processing_activities").where({ name: "WhatsApp prescription intake" }).first())) await db("processing_activities").insert({
+    sort_order: 7, name: "WhatsApp prescription intake", purpose: "Receive prescription photos sent by customers on WhatsApp and prepare their medicines",
+    legal_basis: "Sch. II(g) health care by a licensed pharmacist; Sch. I(b) steps at the customer's request before a contract",
+    data_categories: "Phone number, WhatsApp name, prescription photos, message text", data_subjects: "Patients / customers", special_category: true,
+    recipients: "Meta (WhatsApp Business Platform) as processor", retention: "Photos and messages: the AI-photo retention period (default 90 days), or earlier on STOP",
+    safeguards: "Signed webhook, encrypted storage, pharmacist-only inbox, access logging, automatic privacy notice reply", cross_border: "Meta (s.26: WhatsApp Business terms)",
+    created_at: n, updated_at: n });
   if (await empty("dpia_records")) await db("dpia_records").insert({
     title: "Pharmacy POS/ERP - processing of patient health data", assessed_on: n.toISOString().slice(0, 10), status: "Draft", residual_risk: "Medium",
     processing_description: "Systematic processing of special-category (health) data of patients: sales, prescriptions, scans, clinical remarks, and optional AI reading of prescriptions abroad (s.24(1)(a)).",

@@ -9,8 +9,8 @@ import { getSettings, logAccess, readJsonProtected } from "../lib/privacy.js";
 import { logger } from "../lib/logger.js";
 import { enabled, model, OcrReadError, OcrServiceError, provider, type Image } from "../ocr/vision.js";
 import { readInvoice, readPrescription } from "../ocr/readers.js";
-import { readLocally, readable } from "../ocr/localOcr.js";
-import { deidentify } from "../ocr/deidentify.js";
+import { medicineReadability, readLocally } from "../ocr/localOcr.js";
+import { deidentify, looksClinical, namesProduct } from "../ocr/deidentify.js";
 import { aiContext, type AiContext } from "../lib/aiLedger.js";
 import { db } from "../db/knex.js";
 
@@ -79,15 +79,18 @@ rxOcrRouter.post("/", upload(5_000_000).array("files", 4), h(async (req: Request
   try {
     let result: any, redactions: Record<string, number> | null = null, localConfidence: number | null = null;
     if (mode === "private") {
+      const drugWords = [...new Set((await db("drugs").where({ is_active: true }).select("brand_name", "generic_name"))
+        .flatMap((d: any) => `${d.brand_name ?? ""} ${d.generic_name ?? ""}`.toLowerCase().split(/[^a-z]+/)))];
+      const drugSet = new Set(drugWords.filter((w) => w.length >= 4));
       const local = await readLocally(images.map((i) => i.bytes));
-      localConfidence = local.confidence;
-      if (!readable(local)) return res.status(422).json({ code: "private_unreadable", scan_id: id, photo_mode_available: photoModeAvailable(s), local_confidence: local.confidence,
-        detail: "This prescription could not be read clearly on our own server (often handwriting). Enter the lines by hand" + (photoModeAvailable(s) ? ", or use photo mode with the patient's consent." : ".") });
+      const rd = medicineReadability(local, (l) => looksClinical(l, drugSet), (l) => namesProduct(l, drugSet));
+      localConfidence = rd.medicine_confidence;
+      if (!rd.ok) return res.status(422).json({ code: "private_unreadable", scan_id: id, photo_mode_available: photoModeAvailable(s), local_confidence: rd.medicine_confidence,
+        cross_border_allowed: !!(s.ai_cross_border_enabled && String(s.ai_cross_border_instrument ?? "").trim()),
+        detail: "The medicine lines could not be read clearly on our own server (usually handwriting). Nothing was sent. Enter the lines by hand" + (photoModeAvailable(s) ? ", or use photo mode with the patient's consent." : ".") });
       const cid = Number(str(b, "customer_id") ?? NaN);
       const cust = Number.isInteger(cid) ? await db("customers").where({ id: cid }).first("name", "contact_number", "address") : null;
       const doctorNames = (await db("doctors").select("name")).map((d: any) => d.name).filter(Boolean);
-      const drugWords = [...new Set((await db("drugs").where({ is_active: true }).select("brand_name", "generic_name"))
-        .flatMap((d: any) => `${d.brand_name ?? ""} ${d.generic_name ?? ""}`.toLowerCase().split(/[^a-z]+/)))];
       const di = deidentify(local.text, { drugWords, patientName: cust?.name, patientPhone: cust?.contact_number, patientAddress: cust?.address, doctorNames });
       const dh = hint ? deidentify(hint, { drugWords, patientName: cust?.name, patientPhone: cust?.contact_number, patientAddress: cust?.address, doctorNames }) : null;
       redactions = { ...di.redactions };
@@ -102,7 +105,11 @@ rxOcrRouter.post("/", upload(5_000_000).array("files", 4), h(async (req: Request
       ctx.basis += `; pharmacist approved; provider terms: ${s.ai_provider_terms_reference}`;
       result = await aiContext.run(ctx, () => readPrescription({ images }, hint));
     }
-    const privacy = { mode, legal_basis: ctx.basis, redactions, local_confidence: localConfidence, ledger_ids: ctx.ids };
+    const lines: any[] = result.lines ?? [];
+    const weak = lines.filter((l) => l.confidence !== "high" || l.matched_drug_id === null).length;
+    const suggestPhoto = mode === "private" && (lines.length === 0 || weak / lines.length >= 0.5);
+    if (suggestPhoto) result.warnings = [...(result.warnings ?? []), "Most lines could not be read with confidence from the text alone." + (photoModeAvailable(s) ? " Try photo mode, or enter the lines by hand." : " Enter the lines by hand.")];
+    const privacy = { mode, legal_basis: ctx.basis, redactions, local_confidence: localConfidence, ledger_ids: ctx.ids, suggest_photo_mode: suggestPhoto, photo_mode_available: photoModeAvailable(s) };
     await writeProtected(path.join(rxDir(), `${id}.read.json`), JSON.stringify({ at: new Date(), user: req.user?.username, hint, cross_border_basis: mode === "photo" ? ctx.basis : null, privacy, result }, null, 2));
     const urls = (await listScanFiles(rxDir(), id)).map((f) => `/uploads/rx-ocr/${f}`);
     res.json({ scan_id: id, images: urls, result, privacy });
