@@ -81,6 +81,7 @@ export function InventoryPage() {
     setForm({
       item_code: d.item_code, brand_name: d.brand_name, generic_name: d.generic_name,
       active_ingredient: d.active_ingredient ?? undefined,
+      manufacturer: d.manufacturer ?? undefined,
       strength: d.strength ?? undefined, dosage_form: d.dosage_form,
       unit_price: d.unit_price, discount: d.discount, quantity: d.quantity,
       expiry_date: d.expiry_date ?? undefined, batch_number: d.batch_number ?? undefined,
@@ -179,6 +180,7 @@ export function InventoryPage() {
           { key: "item_code", header: "Code" },
           { key: "brand_name", header: "Brand Name" },
           { key: "generic_name", header: "Generic Name" },
+          { key: "manufacturer", header: "Manufacturer", render: (r) => r.manufacturer ?? "—" },
           { key: "dosage_form", header: "Form" },
           { key: "quantity", header: "Stock", render: (r) => (
             <span style={{ color: r.quantity <= r.reorder_level ? "var(--color-danger)" : undefined, fontWeight: "var(--font-weight-semibold)" }}>
@@ -229,6 +231,7 @@ export function InventoryPage() {
           <Input label="Brand Name" value={form.brand_name} onChange={(e) => f("brand_name", e.target.value)} required />
           <Input label="Generic Name" value={form.generic_name} onChange={(e) => f("generic_name", e.target.value)} required />
           <Input label="Active Ingredient" value={form.active_ingredient ?? ""} onChange={(e) => f("active_ingredient", e.target.value)} />
+          <Input label="Manufacturer" value={form.manufacturer ?? ""} onChange={(e) => f("manufacturer", e.target.value)} placeholder="e.g. Hemas Pharmaceuticals" />
           <Input label="Strength" value={form.strength ?? ""} onChange={(e) => f("strength", e.target.value)} placeholder="e.g. 500mg" />
           <Input label={manager || !editTarget ? "Unit Price (Rs.)" : "Unit Price (Rs.) — manager only"} type="number" min={0} step={0.01} disabled={!!editTarget && !manager} value={form.unit_price} onChange={(e) => f("unit_price", parseFloat(e.target.value) || 0)} required />
           <Input label={manager || !editTarget ? "Discount %" : "Discount % — manager only"} type="number" min={0} max={100} step={0.5} disabled={!!editTarget && !manager} value={form.discount ?? 0} onChange={(e) => f("discount", parseFloat(e.target.value) || 0)} />

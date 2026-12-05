@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "pos", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "frontend/pos", "run", "dev"], "port": 5120 },
+    { "name": "erp", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "frontend/erp", "run", "dev"], "port": 5121 }
+  ]
+}

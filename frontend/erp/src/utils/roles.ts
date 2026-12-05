@@ -35,6 +35,7 @@ export const PAGE_ROLES: Record<string, Role[]> = {
   "/outlets": MANAGER,
   "/users": MANAGER,
   "/audit-log": MANAGER,
+  "/data-protection": MANAGER,
   "/system": ["systemadministrator"],
 };
 

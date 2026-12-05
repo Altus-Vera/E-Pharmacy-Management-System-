@@ -1,5 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
+import { emptyPrivacy, PrivacyConsent, privacyProblem, type PrivacyFields } from "../../components/PrivacyConsent";
 import { drugService } from "../../services/drug.service";
+import { PatientPrivacyCheck } from "../../components/PatientPrivacyCheck";
 import { customerService } from "../../services/customer.service";
 import { doctorService } from "../../services/doctor.service";
 import { invoiceService } from "../../services/invoice.service";
@@ -7,6 +9,7 @@ import api from "../../services/api";
 import { useCartStore, sellableQty, sellableBatches, unitsPer, defaultUnit, allowedUnits, unitLabel, unitChoice, baseUnit, priceFor } from "../../store/cartStore";
 import { DaysCalcModal, BillQuoteModal, SellTag } from "./DaysCalculator";
 import { RxScanModal } from "./RxScan";
+import { WhatsAppInboxModal, itemFiles, useWhatsAppCount, type InboxItem } from "./WhatsAppInbox";
 import { RxCopyModal, RxQueueModal, uploadRxCopy } from "./RxCopy";
 import { ItemSearchModal, type PickOptions } from "./ItemSearch";
 import { useAuthStore } from "../../store/authStore";
@@ -126,6 +129,19 @@ export function DispensingPage() {
   const [calcFor, setCalcFor] = useState<{ drug: Drug; initial?: { dose?: number; frequency_code?: string; days?: number } } | null>(null);
   const [quoteOpen, setQuoteOpen] = useState(false);
   const [scanOpen, setScanOpen] = useState(false);
+  // WhatsApp prescription inbox
+  const waCount = useWhatsAppCount();
+  const [waOpen, setWaOpen] = useState(false);
+  const [waItem, setWaItem] = useState<InboxItem | null>(null);
+  const [scanInit, setScanInit] = useState<{ files: File[]; hint: string } | null>(null);
+  async function readWhatsApp(it: InboxItem) {
+    try {
+      const files = await itemFiles(it);
+      if (it.customer_id && customer?.id !== it.customer_id) setCustomer(await customerService.getById(it.customer_id));
+      setScanInit({ files, hint: it.texts.join(" / ") });
+      setWaItem(it); setWaOpen(false); setScanOpen(true);
+    } catch { notify("Could not open the WhatsApp photos. Try again.", "warn"); }
+  }
   // optional paper-prescription copy kept with this bill (daily queue)
   const [rxFiles, setRxFiles] = useState<File[]>([]);
   const [rxNote, setRxNote] = useState("");
@@ -165,6 +181,7 @@ export function DispensingPage() {
 
   // new patient
   const [np, setNp] = useState({ name: "", contact_number: "", gender: "" as "" | Gender, dob: "", clinical_remarks: "" });
+  const [npPrivacy, setNpPrivacy] = useState<PrivacyFields>(emptyPrivacy);
 
   // lock
   const [locked, setLocked] = useState(false);
@@ -664,6 +681,7 @@ export function DispensingPage() {
         break;
       case "newPatient":
         setNp({ name: "", contact_number: "", gender: "", dob: "", clinical_remarks: "" });
+        setNpPrivacy(emptyPrivacy);
         setModal("newPatient");
         break;
       case "history":
@@ -772,6 +790,8 @@ export function DispensingPage() {
       setModalError("Name and a valid contact number are required.");
       return;
     }
+    const why = privacyProblem(npPrivacy, np.dob);
+    if (why) { setModalError(why); return; }
     setModalBusy(true);
     try {
       const c = await customerService.create({
@@ -780,6 +800,7 @@ export function DispensingPage() {
         gender: np.gender || undefined,
         dob: np.dob || undefined,
         clinical_remarks: np.clinical_remarks.trim() || undefined,
+        ...npPrivacy,
       });
       setCustomer(c);
       notify(`Patient ${c.name} registered and linked`);
@@ -887,8 +908,14 @@ export function DispensingPage() {
             </div>
           </div>
 
+          {customer && <PatientPrivacyCheck customer={customer} onUpdated={setCustomer} />}
+
           {/* Linked context: patient / prescriber / held bills / note */}
           <div className={styles.contextRow}>
+            <button className={`${styles.ctxChip} ${waCount ? styles.ctxChipHeld : ""}`} onClick={() => setWaOpen(true)} title="Prescriptions customers sent on WhatsApp">
+              <span className={styles.ctxLabel}>WhatsApp</span>
+              <span className={styles.ctxValue}>{waCount ? `${waCount} new` : "Inbox"}</span>
+            </button>
             <button className={`${styles.ctxChip} ${customer ? styles.ctxChipOn : ""}`} onClick={() => setModal("customer")}>
               <span className={styles.ctxLabel}>Patient</span>
               <span className={styles.ctxValue}>{customer ? customer.name : "Walk-in"}</span>
@@ -1517,6 +1544,7 @@ export function DispensingPage() {
           </label>
           <label>Date of birth<input className={styles.modalSearchInput} type="date" value={np.dob} onChange={(e) => setNp({ ...np, dob: e.target.value })} /></label>
           <label className={styles.formWide}>Allergies / clinical remarks<input className={styles.modalSearchInput} placeholder="e.g. Penicillin allergy" value={np.clinical_remarks} onChange={(e) => setNp({ ...np, clinical_remarks: e.target.value })} /></label>
+          <PrivacyConsent value={npPrivacy} onChange={setNpPrivacy} dob={np.dob} />
         </div>
         {modalError && <div className={styles.modalErr}>{modalError}</div>}
       </Modal>
@@ -1798,14 +1826,17 @@ export function DispensingPage() {
       <RxCopyModal open={rxCopyOpen} files={rxFiles} note={rxNote} onClose={() => setRxCopyOpen(false)}
         onSave={(f, n) => { setRxFiles(f); setRxNote(n); setRxCopyOpen(false); searchRef.current?.focus(); }} />
       <RxQueueModal open={rxQueueOpen} onClose={() => { setRxQueueOpen(false); searchRef.current?.focus(); }} />
-      <RxScanModal open={scanOpen} freqs={freqs} onClose={() => { setScanOpen(false); searchRef.current?.focus(); }}
+      <WhatsAppInboxModal open={waOpen} onClose={() => { setWaOpen(false); searchRef.current?.focus(); }} onRead={(it) => void readWhatsApp(it)} />
+      <RxScanModal open={scanOpen} freqs={freqs} customerId={customer?.id ?? null} initialFiles={scanInit?.files} initialHint={scanInit?.hint}
+        onClose={() => { setScanOpen(false); setScanInit(null); setWaItem(null); searchRef.current?.focus(); }}
         onApply={(lines, meta) => {
           let short = 0;
           for (const { drug, calc, quantity } of lines) {
             if (calc) applyCalc(drug, calc);
             else if (addItem(drug, quantity) < quantity) short++;
           }
-          setScanOpen(false);
+          setScanOpen(false); setScanInit(null);
+          if (waItem) { void api.post(`/whatsapp/inbox/${waItem.id}/status`, { status: "Done" }).catch(() => {}); setWaItem(null); }
           notify(`${lines.length} prescription line${lines.length === 1 ? "" : "s"} added${short ? ` — ${short} short of stock` : ""}${meta.patient ? ` · patient: ${meta.patient}` : ""}`, short ? "warn" : undefined);
           searchRef.current?.focus();
         }} />

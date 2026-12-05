@@ -7,6 +7,7 @@ import { Modal } from "../../components/ui/Modal";
 import { Badge } from "../../components/ui/Badge";
 import type { Customer, CustomerCreate } from "../../types";
 import styles from "./Customer.module.css";
+import { emptyPrivacy, PrivacyConsent, privacyProblem, type PrivacyFields } from "../../components/PrivacyConsent";
 
 const emptyForm: CustomerCreate = {
   name: "",
@@ -24,6 +25,8 @@ export function CustomerPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<CustomerCreate>(emptyForm);
   const [saving, setSaving] = useState(false);
+  const [privacy, setPrivacy] = useState<PrivacyFields>(emptyPrivacy);
+  const [error, setError] = useState("");
 
   async function search(q: string) {
     setQuery(q);
@@ -38,15 +41,22 @@ export function CustomerPage() {
 
   function openNew() {
     setForm(emptyForm);
+    setPrivacy(emptyPrivacy);
+    setError("");
     setModalOpen(true);
   }
 
   async function handleSave() {
+    const why = privacyProblem(privacy, form.dob);
+    if (why) { setError(why); return; }
     setSaving(true);
+    setError("");
     try {
-      const created = await customerService.create(form);
+      const created = await customerService.create({ ...form, ...privacy });
       setResults((prev) => [created, ...prev]);
       setModalOpen(false);
+    } catch (e) {
+      setError((e as { response?: { data?: { detail?: string } } })?.response?.data?.detail ?? "Could not save the customer.");
     } finally {
       setSaving(false);
     }
@@ -142,6 +152,14 @@ export function CustomerPage() {
             onChange={(e) => setForm({ ...form, clinical_remarks: e.target.value })}
             placeholder="e.g. Penicillin Group Allergy"
           />
+          <Input
+            label="Date of Birth"
+            type="date"
+            value={form.dob ?? ""}
+            onChange={(e) => setForm({ ...form, dob: e.target.value })}
+          />
+          <PrivacyConsent value={privacy} onChange={setPrivacy} dob={form.dob} />
+          {error && <div style={{ gridColumn: "1 / -1", color: "var(--color-danger, #c00)" }}>{error}</div>}
         </div>
       </Modal>
     </div>
