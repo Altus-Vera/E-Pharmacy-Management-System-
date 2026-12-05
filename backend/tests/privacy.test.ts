@@ -185,3 +185,31 @@ describe("registers and the compliance check", () => {
     expect(isEncrypted(await fs.readFile(path.join(config.backupDir, r.file)))).toBe(true);
   });
 });
+
+describe("gap fixes: existing patients, staff declaration, breach timing", () => {
+  it("a partial patient update keeps the other fields and records the notice", async () => {
+    const c = ok(await cashier.post("/api/customers", { name: "Old Patient", contact_number: "0771112222", address: "Kandy" }));
+    const u = ok(await cashier.patch(`/api/customers/${c.id}`, { privacy_notice_given: true }));
+    expect(u.name).toBe("Old Patient");
+    expect(u.address).toBe("Kandy");
+    expect(u.privacy_notice_given_at).toBeTruthy();
+  });
+  it("a child cannot have the guardian removed by a partial update", async () => {
+    const dob = ymd(new Date(Date.now() - 5 * 365 * 86_400_000));
+    const c = ok(await cashier.post("/api/customers", { name: "Small Child", contact_number: "0773334444", dob, guardian_name: "Mother", privacy_notice_given: true }));
+    const r = await cashier.patch(`/api/customers/${c.id}`, { guardian_name: "" });
+    expect(r.status).toBe(400);
+  });
+  it("staff sign the confidentiality declaration themselves, once a year", async () => {
+    const before = ok(await stock.get("/api/privacy/my-declaration"));
+    expect(before.due).toBe(true);
+    expect((await stock.post("/api/privacy/my-declaration", {})).status).toBe(400);
+    ok(await stock.post("/api/privacy/my-declaration", { agree: true }));
+    expect(ok(await stock.get("/api/privacy/my-declaration")).due).toBe(false);
+  });
+  it("the compliance check flags a breach not notified within 72 hours", async () => {
+    ok(await manager.post("/api/privacy/breaches", { detected_at: new Date(Date.now() - 4 * 86_400_000).toISOString(), description: "Lost tablet", severity: "High" }));
+    const chk = ok(await manager.get("/api/privacy/compliance")).checks.find((x: any) => x.title.includes("72 hours"));
+    expect(chk.status).toBe("fail");
+  });
+});

@@ -25,6 +25,26 @@ const pick = (b: Record<string, unknown>, keys: string[]) => Object.fromEntries(
 privacyRouter.get("/notice", h(async (_req, res) => res.json(await privacyNotice())));
 privacyRouter.get("/meta", (_req, res) => res.json({ request_types: REQUEST_TYPES, refusal_grounds: REFUSAL_GROUNDS, capacities: CAPACITIES }));
 
+// ── staff confidentiality declaration and staff privacy notice (s.11 for staff data; Circular 01/2026 awareness) ──
+export const DECLARATION_TOPIC = "Confidentiality declaration and staff privacy notice";
+export const DECLARATION_TEXT = [
+  "I will access patient personal data, including health data, only when needed for my work at this pharmacy (PDPA s.6, s.7).",
+  "I will not copy, photograph, share or disclose patient data to anyone not authorised, during or after my employment (s.10).",
+  "I will report any suspected loss, theft or wrongful disclosure of personal data to the manager immediately (s.23).",
+  "I understand that every view and change of patient data is logged under my name.",
+  "Staff privacy notice: the pharmacy processes my name, NIC, contact details, sign-in times, actions and IP address to run the system, keep it secure and meet legal duties (Sch. I(b),(c),(f)). These records are kept for the audit retention period, are not sent abroad, and I may exercise my rights under ss.13-16 through the Data Protection Officer.",
+];
+privacyRouter.get("/my-declaration", h(async (req, res) => {
+  const last = await db("privacy_training").where({ user_id: uid(req), topic: DECLARATION_TOPIC, confidentiality_signed: true }).orderBy("completed_on", "desc").first();
+  const due = !last || String(last.completed_on instanceof Date ? last.completed_on.toISOString() : last.completed_on).slice(0, 10) < new Date(Date.now() - 365 * 86_400_000).toISOString().slice(0, 10);
+  res.json({ text: DECLARATION_TEXT, signed_on: last?.completed_on ?? null, due });
+}));
+privacyRouter.post("/my-declaration", h(async (req, res) => {
+  if (bool(body(req), "agree") !== true) throw badRequest("Tick the box to agree to the declaration.");
+  await db("privacy_training").insert({ user_id: uid(req), topic: DECLARATION_TOPIC, completed_on: todayUtc(), confidentiality_signed: true, recorded_by_user_id: uid(req), created_at: new Date() });
+  res.json({ ok: true });
+}));
+
 // ── settings (controller, DPO, retention, cross-border) ──
 const SETTING_KEYS = ["controller_name", "controller_address", "controller_phone", "controller_email", "controller_registration", "dpo_name", "dpo_email", "dpo_phone",
   "dpo_outsourced", "dpo_reported_to_authority_on", "customer_retention_years", "ocr_image_retention_days", "audit_retention_years", "ai_cross_border_enabled",
@@ -227,6 +247,8 @@ privacyRouter.get("/compliance", M, h(async (_req, res) => {
   const kids = (children as any[]).filter((c) => isChild(c.dob));
   const kidsNoGuardian = kids.filter((c) => !c.guardian_name).length;
   void childNoGuardian;
+  const lateBreaches = await count(db("data_breaches").whereIn("severity", ["High", "Medium"]).where((w) =>
+    w.whereRaw("authority_notified_at > detected_at + interval '72 hours'").orWhere((x) => x.whereNull("authority_notified_at").where("detected_at", "<", new Date(Date.now() - 72 * 3_600_000)))));
   const ret = await retentionDue();
   const aiOn = !!(config.ocr.geminiKey || config.ocr.anthropicKey);
   const c: Check[] = [];
@@ -261,6 +283,8 @@ privacyRouter.get("/compliance", M, h(async (_req, res) => {
   add("s.21", "Processors bound by contract", processors === 0 ? true : procNoContract === 0 && procExpired === 0 ? true : false, `${processors} active processor(s); ${procNoContract} without a signed contract reference; ${procExpired} with an expired contract.`);
   add("s.22", "Processor obligations", "org", "Ensure the hosting and AI providers' contracts include confidentiality, audit, written-instruction and return/erase clauses.");
   add("s.23", "Breach notification", unnotifiedBreaches === 0, unnotifiedBreaches ? `${unnotifiedBreaches} medium/high breach(es) not yet notified to the Authority.` : "No un-notified breaches. Use the Breaches register to record and notify.");
+  add("s.23", "Breaches notified within 72 hours of detection", lateBreaches === 0, lateBreaches ? `${lateBreaches} medium/high breach(es) notified to the Authority later than 72 hours after detection, or still not notified past 72 hours (draft breach rules).` : "Every medium/high breach was notified within 72 hours of detection.");
+  add("s.11 (staff)", "Staff privacy notice and confidentiality declaration", activeUsers > 0 && trainedUsers >= activeUsers ? true : "warn", "Each staff member is asked at sign-in to read the staff privacy notice and sign the confidentiality declaration (renewed yearly).");
   add("s.25", "Risk mitigation before processing", dpiaApproved > 0 ? true : "warn", "Mitigations are recorded in the DPIA.");
   add("s.26", "Cross-border data flow (AI reading)", !aiOn ? true : s.ai_cross_border_enabled && String(s.ai_cross_border_instrument ?? "").trim() ? true : "warn", !aiOn ? "No AI provider is configured: no personal data leaves Sri Lanka." : s.ai_cross_border_enabled ? `Allowed under the recorded instrument: ${s.ai_cross_border_instrument}` : "AI provider configured, but prescription reading abroad is blocked unless the patient explicitly consents for that scan (s.26(3)(a)). Record the binding instrument to allow it generally.");
   add("s.27 / Part IV", "Solicited (marketing) messages", true, "The system sends no marketing messages. Marketing consent is recorded per patient for future use.");

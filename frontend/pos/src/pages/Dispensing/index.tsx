@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { emptyPrivacy, PrivacyConsent, privacyProblem, type PrivacyFields } from "../../components/PrivacyConsent";
 import { drugService } from "../../services/drug.service";
+import { PatientPrivacyCheck } from "../../components/PatientPrivacyCheck";
 import { customerService } from "../../services/customer.service";
 import { doctorService } from "../../services/doctor.service";
 import { invoiceService } from "../../services/invoice.service";
@@ -892,6 +893,8 @@ export function DispensingPage() {
               )}
             </div>
           </div>
+
+          {customer && <PatientPrivacyCheck customer={customer} onUpdated={setCustomer} />}
 
           {/* Linked context: patient / prescriber / held bills / note */}
           <div className={styles.contextRow}>

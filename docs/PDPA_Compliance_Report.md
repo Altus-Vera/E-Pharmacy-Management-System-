@@ -154,6 +154,10 @@ Legend: **System** = implemented in the software. **Org** = an organisational du
 8. **Viewing patient data was not logged** (only changes were). Views are now logged (s.10, s.12).
 9. **No password strength rule for admin-created or reset staff passwords.** Passwords now need 8+ characters with letters and numbers (s.10).
 10. **No breach, complaint, processor, DPIA, records-of-processing or training registers.** All of these are now in place (ss.12, 20–24).
+11. **Existing patients were never asked again.** When a patient is linked at the POS till and has not seen the current privacy notice, or is under 16 with no guardian on file, a banner asks for it and records it (s.11, Sch. V item 2, Sch. II(a)).
+12. **Editing one patient field blanked the others.** A patient update now changes only the fields sent, so details cannot be wiped by accident, and a child's guardian cannot be removed (s.8, Sch. II(a)).
+13. **Staff were not told how their own data is used.** Each staff member must read the staff privacy notice and sign a confidentiality declaration at sign-in, renewed yearly. This is recorded automatically in the training register (s.11 for staff data, s.10, Circular 01/2026).
+14. **Breach timing was not checked.** The compliance check now flags any medium or high breach not notified to the Authority within 72 hours of detection (s.23, draft breach rules).
 
 ## What the pharmacy must still do (organisational)
 
@@ -161,9 +165,9 @@ Legend: **System** = implemented in the software. **Org** = an organisational du
 2. Enter the **controller details** (pharmacy name, address, contact) so the notice is complete.
 3. Sign or accept the **data processing addenda** with the AI provider(s) and any hosting provider. Record the references in **Processors**. Then either record the instrument in Settings to allow AI reading generally, or keep asking each patient (s.21, s.26).
 4. Review and **approve the DPIA** with the DPO (s.24).
-5. **Train all staff** and have them sign confidentiality declarations. Record this in **Staff training** (DPA Circular 01/2026, Annexure 1).
+5. **Train all staff.** Each person signs the confidentiality declaration themselves at their next sign-in. Record any classroom training in **Staff training** (DPA Circular 01/2026, Annexure 1).
 6. Print the **privacy notice** for the counter.
-7. Add guardian details for existing patients under 16, and record notice delivery for existing patients when they next visit.
+7. Existing patients: the POS prompts staff to give the notice, and to take guardian details for children, the next time each patient is linked to a bill.
 8. Set the production server up as in STARTUP.md (HTTPS, disk encryption, firewall). Generate `FILE_ENCRYPTION_KEY` and **keep a copy off the server**.
 9. Run `npx tsx scripts/encrypt-existing-files.ts` once to encrypt files uploaded before encryption was switched on.
 10. Review the compliance page at least once a year and record the date (s.12(1)(g)). Watch the Gazette for operative dates, and dpa.gov.lk for rules on breach notification, DPIA forms and cross-border directives.

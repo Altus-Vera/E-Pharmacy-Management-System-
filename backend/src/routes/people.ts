@@ -68,8 +68,12 @@ customersRouter.patch("/:id", requireRoles(G.Pos), h(async (req, res) => {
   const c = await db("customers").where({ id }).first();
   if (!c) throw notFound();
   if (c.anonymised_at) throw badRequest("This patient's data has been anonymised and can no longer be edited.");
-  const fields = customerFields(b);
-  checkChild(fields);
+  // only change the fields that were sent, so a partial update cannot blank the rest (s.8 accuracy)
+  const all = customerFields(b);
+  const fields = Object.fromEntries(Object.entries(all).filter(([k]) => k in b)) as Partial<typeof all>;
+  if ("name" in fields && !String(fields.name).trim()) throw badRequest("Name is required.");
+  if ("contact_number" in fields && !String(fields.contact_number).trim()) throw badRequest("Contact number is required.");
+  checkChild({ ...all, dob: "dob" in fields ? all.dob : (c.dob instanceof Date ? c.dob.toISOString().slice(0, 10) : c.dob), guardian_name: "guardian_name" in fields ? all.guardian_name : c.guardian_name });
   const upd: Record<string, unknown> = { ...fields, updated_at: new Date() };
   const rate = num(b, "discount_rate");
   if (rate !== null && rate !== c.discount_rate) {
